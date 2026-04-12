@@ -1,0 +1,16 @@
+[project]
+name = "tradeextract"
+version = "0.1.0"
+description = "YouTube transcript trade setup extraction pipeline"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "fastapi",
+  "httpx",
+  "pydantic>=2,<3",
+  "pymongo",
+  "python-dotenv",
+  "PyYAML",
+]
+
+[tool.uv]
+package = false

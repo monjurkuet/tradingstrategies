@@ -1,0 +1,201 @@
+"""
+Shared runtime configuration loading for the trade extraction pipeline.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+from dotenv import dotenv_values
+
+logger = logging.getLogger(__name__)
+
+ROOT_DIR = Path(__file__).resolve().parent
+DEFAULT_CONFIG_PATH = ROOT_DIR / "pipeline.yaml"
+
+
+class ConfigError(ValueError):
+    """Raised when runtime configuration is invalid."""
+
+
+def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
+    resolved_path = Path(config_path).expanduser().resolve() if config_path else DEFAULT_CONFIG_PATH
+    if not resolved_path.exists():
+        raise ConfigError(f"Config file not found: {resolved_path}")
+
+    with resolved_path.open() as handle:
+        raw_config = yaml.safe_load(handle) or {}
+
+    if not isinstance(raw_config, dict):
+        raise ConfigError(f"Config file must contain a top-level mapping: {resolved_path}")
+
+    config = copy.deepcopy(raw_config)
+    env = _load_env(resolved_path.parent)
+    _apply_env_overrides(config, env)
+    _normalize_config(config)
+    validate_config(config)
+    return config
+
+
+def validate_config(config: dict[str, Any]) -> None:
+    missing: list[str] = []
+
+    required_values = [
+        ("api.youtube_base_url", _nested_get(config, "api", "youtube_base_url")),
+        ("YT_PIPELINE_API_KEY or YT_PIPELINE_API", _nested_get(config, "api", "api_key")),
+        ("llm.base_url", _nested_get(config, "llm", "base_url")),
+        ("llm.model", _nested_get(config, "llm", "model")),
+        ("storage.mongodb_url", _nested_get(config, "storage", "mongodb_url")),
+        ("storage.database", _nested_get(config, "storage", "database")),
+        ("storage.collection", _nested_get(config, "storage", "collection")),
+    ]
+
+    for label, value in required_values:
+        if _is_missing(value):
+            missing.append(label)
+
+    channels = config.get("channels")
+    if not isinstance(channels, list) or not channels:
+        missing.append("channels")
+
+    if missing:
+        raise ConfigError(f"Missing required configuration: {', '.join(missing)}")
+
+
+def get_redacted_config(config: dict[str, Any]) -> dict[str, Any]:
+    channels = config.get("channels") if isinstance(config.get("channels"), list) else []
+
+    return {
+        "api": {
+            "youtube_base_url": _nested_get(config, "api", "youtube_base_url"),
+            "api_key": _secret_status(_nested_get(config, "api", "api_key")),
+        },
+        "llm": {
+            "base_url": _nested_get(config, "llm", "base_url"),
+            "model": _nested_get(config, "llm", "model"),
+            "api_key": _secret_status(_nested_get(config, "llm", "api_key")),
+        },
+        "storage": {
+            "mongodb_url": _secret_status(_nested_get(config, "storage", "mongodb_url")),
+            "database": _nested_get(config, "storage", "database"),
+            "collection": _nested_get(config, "storage", "collection"),
+        },
+        "fetch": {
+            "videos_per_channel": _nested_get(config, "fetch", "videos_per_channel"),
+        },
+        "channels": {
+            "count": len(channels),
+            "handles": [channel.get("handle") or channel.get("title") for channel in channels if isinstance(channel, dict)],
+        },
+    }
+
+
+def format_redacted_config(config: dict[str, Any]) -> str:
+    return json.dumps(get_redacted_config(config), indent=2, sort_keys=True)
+
+
+def normalize_youtube_base_url(base_url: str | None) -> str:
+    return _normalize_base_url(base_url, "/api/v1")
+
+
+def normalize_llm_base_url(base_url: str | None) -> str:
+    return _normalize_base_url(base_url, "/v1")
+
+
+def _load_env(base_dir: Path) -> dict[str, str]:
+    dotenv_path = base_dir / ".env"
+    file_env = {key: value for key, value in dotenv_values(dotenv_path).items() if value is not None}
+    return {**file_env, **os.environ}
+
+
+def _apply_env_overrides(config: dict[str, Any], env: dict[str, str]) -> None:
+    api = _ensure_section(config, "api")
+    llm = _ensure_section(config, "llm")
+    storage = _ensure_section(config, "storage")
+
+    youtube_api_key = _first_non_empty(env, "YT_PIPELINE_API_KEY", "YT_PIPELINE_API")
+    if youtube_api_key:
+        api["api_key"] = youtube_api_key
+
+    llm_api_key = _first_non_empty(env, "OPENAI_API_KEY")
+    if not llm_api_key:
+        legacy_openai_key = _first_non_empty(env, "OPENAI_API_LEY")
+        if legacy_openai_key:
+            logger.warning("OPENAI_API_LEY is deprecated; rename it to OPENAI_API_KEY.")
+            llm_api_key = legacy_openai_key
+    if llm_api_key:
+        llm["api_key"] = llm_api_key
+
+    env_overrides = [
+        ("YT_PIPELINE_BASE_URL", api, "youtube_base_url"),
+        ("LLM_BASE_URL", llm, "base_url"),
+        ("LLM_MODEL", llm, "model"),
+        ("MONGODB_URL", storage, "mongodb_url"),
+        ("MONGODB_DATABASE", storage, "database"),
+        ("MONGODB_COLLECTION", storage, "collection"),
+    ]
+
+    for env_name, section, field_name in env_overrides:
+        value = _first_non_empty(env, env_name)
+        if value:
+            section[field_name] = value
+
+
+def _normalize_config(config: dict[str, Any]) -> None:
+    api = _ensure_section(config, "api")
+    llm = _ensure_section(config, "llm")
+
+    api["youtube_base_url"] = normalize_youtube_base_url(api.get("youtube_base_url"))
+    llm["base_url"] = normalize_llm_base_url(llm.get("base_url"))
+
+
+def _ensure_section(config: dict[str, Any], section_name: str) -> dict[str, Any]:
+    section = config.get(section_name)
+    if not isinstance(section, dict):
+        section = {}
+        config[section_name] = section
+    return section
+
+
+def _normalize_base_url(base_url: str | None, suffix: str) -> str:
+    if not base_url:
+        return ""
+
+    normalized = str(base_url).rstrip("/")
+    if normalized.endswith(suffix):
+        normalized = normalized[: -len(suffix)]
+    return normalized
+
+
+def _nested_get(mapping: dict[str, Any], *path: str) -> Any:
+    current: Any = mapping
+    for part in path:
+        if not isinstance(current, dict):
+            return None
+        current = current.get(part)
+    return current
+
+
+def _is_missing(value: Any) -> bool:
+    return value is None or value == "" or value == []
+
+
+def _first_non_empty(env: dict[str, str], *names: str) -> str | None:
+    for name in names:
+        value = env.get(name)
+        if value is None:
+            continue
+        cleaned = value.strip()
+        if cleaned:
+            return cleaned
+    return None
+
+
+def _secret_status(value: Any) -> str:
+    return "<set>" if value else "<missing>"

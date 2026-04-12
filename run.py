@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""
+run.py — Main pipeline orchestrator.
+
+Usage:
+    # Run full pipeline (fetch → analyze → store)
+    uv run python run.py
+
+    # Dry run (no storage)
+    uv run python run.py --dry-run
+
+    # Only specific channel
+    uv run python run.py --channel ECKrown
+
+    # Export results to JSON after run
+    uv run python run.py --export
+"""
+
+import argparse
+import json
+import logging
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from analyze_transcript import analyze_all_videos
+from config import ConfigError, format_redacted_config, load_config
+from fetch_videos import fetch_all_channels, fetch_videos_with_transcripts
+from storage import expire_old_setups, get_stats, store_results
+
+
+def setup_logging(level: str = "INFO"):
+    logging.basicConfig(
+        level=getattr(logging, level.upper(), logging.INFO),
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+
+def export_to_json(results, output_path: str):
+    """Write all extracted setups to a JSON file."""
+    all_setups = []
+    for result in results:
+        for setup in result.setups:
+            d = setup.model_dump(mode="json")
+            d["_video_title"] = result.video_title
+            d["_channel"] = result.channel_title
+            all_setups.append(d)
+
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(output_path, "w") as f:
+        json.dump({
+            "exported_at": datetime.utcnow().isoformat(),
+            "total_setups": len(all_setups),
+            "setups": all_setups,
+        }, f, indent=2, default=str)
+
+    print(f"\nExported {len(all_setups)} setups to {output_path}")
+
+
+def run_pipeline(args, config: dict):
+    print("\n" + "="*60)
+    print("  TRADE SETUP EXTRACTION PIPELINE")
+    print("="*60)
+    print(f"  API:   {config['api']['youtube_base_url']}")
+    print(f"  LLM:   {config['llm']['base_url']} ({config['llm']['model']})")
+    print(f"  Limit: {config['fetch']['videos_per_channel']} videos per channel")
+    print("="*60 + "\n")
+
+    # ── Phase 1: Fetch videos & transcripts ──────────────────────────────────
+    print("[ Phase 1 ] Fetching videos and transcripts...")
+
+    if args.channel:
+        # Filter to requested channel
+        channels = [
+            c for c in config["channels"]
+            if c["handle"].lower() == args.channel.lower() or
+               c["title"].lower() == args.channel.lower()
+        ]
+        if not channels:
+            print(f"ERROR: Channel '{args.channel}' not found in config.")
+            sys.exit(1)
+
+        videos = []
+        for ch in channels:
+            videos.extend(fetch_videos_with_transcripts(
+                channel_id=ch["channel_id"],
+                channel_title=ch["title"],
+                limit=config["fetch"]["videos_per_channel"],
+                api_base_url=config["api"]["youtube_base_url"],
+                api_key=config["api"].get("api_key"),
+            ))
+    else:
+        videos = fetch_all_channels(config)
+
+    if not videos:
+        print("No videos with transcripts found. Exiting.")
+        sys.exit(0)
+
+    print(f"  → {len(videos)} videos ready for analysis\n")
+
+    # ── Phase 2: LLM analysis ─────────────────────────────────────────────────
+    print("[ Phase 2 ] Analyzing transcripts with LLM...")
+    results = analyze_all_videos(videos, config)
+
+    total_setups = sum(len(r.setups) for r in results)
+    actionable = sum(sum(1 for s in r.setups if s.is_actionable()) for r in results)
+    print(f"  → {total_setups} setups extracted, {actionable} actionable\n")
+
+    if args.dry_run:
+        print("[ DRY RUN ] Skipping storage and expiry.\n")
+        _print_summary(results)
+        if args.export:
+            export_to_json(results, config["output"]["export_path"])
+        return
+
+    # ── Phase 3: Storage ──────────────────────────────────────────────────────
+    print("[ Phase 3 ] Storing setups in MongoDB...")
+    counts = store_results(results, config)
+    print(f"  → inserted: {counts['inserted']}, updated: {counts['updated']}, errors: {counts['errors']}\n")
+
+    # ── Phase 4: Expire old setups ────────────────────────────────────────────
+    print("[ Phase 4 ] Expiring stale setups...")
+    expired = expire_old_setups(config)
+    print(f"  → {expired} setups expired\n")
+
+    # ── Summary ───────────────────────────────────────────────────────────────
+    _print_summary(results)
+
+    stats = get_stats(config)
+    print(f"\nDatabase totals:")
+    print(f"  Total setups: {stats['total']}")
+    for status, count in stats["by_status"].items():
+        print(f"  {status}: {count}")
+
+    if args.export:
+        export_to_json(results, config["output"]["export_path"])
+
+    print("\n Pipeline complete.\n")
+
+
+def _print_summary(results):
+    print("\n── Extraction Summary ──────────────────────────────────")
+    for result in results:
+        if not result.setups:
+            print(f"  [{result.channel_title}] {result.video_id}: no setups found")
+            continue
+        actionable = [s for s in result.setups if s.is_actionable()]
+        print(f"  [{result.channel_title}] {result.video_title[:45]}")
+        print(f"    → {len(result.setups)} setups, {len(actionable)} actionable")
+        for setup in actionable[:5]:  # Show top 5 per video
+            entry_str = (
+                f"@ ${setup.entry.price:,.0f}" if setup.entry.price
+                else f"zone ${setup.entry.zone_low:,.0f}–${setup.entry.zone_high:,.0f}"
+                if setup.entry.zone_low else "no price"
+            )
+            tps = ", ".join(f"${t.price:,.0f}" for t in setup.targets[:2])
+            sl = f"${setup.stop_loss.price:,.0f}" if setup.stop_loss.price else "no SL"
+            print(f"    • {setup.asset.ticker} {setup.direction.value.upper()} {entry_str} | TP: {tps or 'none'} | SL: {sl} | conf: {setup.confidence}/5")
+        if len(actionable) > 5:
+            print(f"    ... and {len(actionable)-5} more")
+    print("────────────────────────────────────────────────────────\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="YouTube → Trade Setup Extraction Pipeline")
+    parser.add_argument("--config", default=None, help="Path to pipeline.yaml")
+    parser.add_argument("--channel", default=None, help="Only process one channel (by handle or title)")
+    parser.add_argument("--dry-run", action="store_true", help="Skip storage, just print results")
+    parser.add_argument("--export", action="store_true", help="Export results to JSON file")
+    parser.add_argument("--check-config", action="store_true", help="Validate resolved config and exit")
+    parser.add_argument("--log-level", default="INFO", help="Logging level (DEBUG, INFO, WARNING)")
+    args = parser.parse_args()
+
+    setup_logging(args.log_level)
+
+    try:
+        config = load_config(args.config)
+    except ConfigError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.check_config:
+        print("Resolved configuration:")
+        print(format_redacted_config(config))
+        return 0
+
+    run_pipeline(args, config)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,209 @@
+"""
+Trade setup schema — canonical models used throughout the pipeline.
+Every extracted setup is validated against these before storage.
+"""
+
+from __future__ import annotations
+from datetime import datetime
+from enum import Enum
+from typing import Optional
+import hashlib
+import json
+from pydantic import BaseModel, Field, field_validator
+
+
+class AssetType(str, Enum):
+    CRYPTO = "crypto"
+    STOCK = "stock"
+    FOREX = "forex"
+    COMMODITY = "commodity"
+    UNKNOWN = "unknown"
+
+
+class Direction(str, Enum):
+    LONG = "long"
+    SHORT = "short"
+    WATCH = "watch"       # Analyst is watching, no clear direction yet
+
+
+class Timeframe(str, Enum):
+    SCALP = "scalp"         # Minutes
+    INTRADAY = "intraday"   # Hours, same day
+    SWING = "swing"         # Days to weeks
+    POSITION = "position"   # Weeks to months
+    UNKNOWN = "unknown"
+
+
+class EntryType(str, Enum):
+    LIMIT = "limit"         # Buy/sell at exact price
+    MARKET = "market"       # Buy/sell immediately at market
+    BREAKOUT = "breakout"   # Enter when price breaks a level
+    RETEST = "retest"       # Enter on a pullback to a broken level
+    UNKNOWN = "unknown"
+
+
+class StopType(str, Enum):
+    HARD = "hard"           # Exact price level
+    MENTAL = "mental"       # Analyst will watch manually
+    TRAILING = "trailing"   # Moves with price
+    UNKNOWN = "unknown"
+
+
+class SetupStatus(str, Enum):
+    PENDING_REVIEW = "pending_review"   # Freshly extracted, needs human check
+    PENDING = "pending"                 # Approved, engine is watching
+    TRIGGERED = "triggered"             # Price hit the trigger condition
+    ACTIVE = "active"                   # Validated, trade is live
+    HIT_TP = "hit_tp"                   # Take profit reached
+    HIT_SL = "hit_sl"                   # Stop loss hit
+    INVALIDATED = "invalidated"         # Conditions say setup is no longer valid
+    EXPIRED = "expired"                 # Too old, auto-cancelled
+    SKIPPED = "skipped"                 # Low confidence or incomplete, not actioned
+
+
+class AssetInfo(BaseModel):
+    ticker: str
+    asset_type: AssetType = AssetType.UNKNOWN
+    full_name: Optional[str] = None
+
+
+class PriceEntry(BaseModel):
+    price: Optional[float] = None         # Single exact price
+    zone_low: Optional[float] = None      # Entry zone bottom
+    zone_high: Optional[float] = None     # Entry zone top
+    entry_type: EntryType = EntryType.UNKNOWN
+    notes: Optional[str] = None
+
+
+class TakeProfit(BaseModel):
+    price: float
+    label: str = "TP1"                    # TP1, TP2, TP3, etc.
+    partial_exit_pct: Optional[float] = None  # e.g. exit 50% at TP1
+
+
+class StopLoss(BaseModel):
+    price: Optional[float] = None
+    stop_type: StopType = StopType.UNKNOWN
+    notes: Optional[str] = None
+
+
+class SourceInfo(BaseModel):
+    video_id: str
+    video_title: str
+    channel_id: str
+    channel_title: str
+    published_at: Optional[datetime] = None
+    video_url: str
+
+
+class StatusHistoryEntry(BaseModel):
+    timestamp: datetime
+    old_status: str
+    new_status: str
+    changed_by: str = "pipeline"   # "pipeline", "engine", "human"
+    notes: Optional[str] = None
+
+
+class TradeSetup(BaseModel):
+    """
+    Canonical trade setup model.
+    setup_id is deterministic — same video + same setup = same ID.
+    This guarantees safe re-runs and upserts.
+    """
+    setup_id: str = Field(default="")
+
+    source: SourceInfo
+
+    asset: AssetInfo
+    direction: Direction
+    timeframe: Timeframe = Timeframe.UNKNOWN
+
+    entry: PriceEntry
+    targets: list[TakeProfit] = Field(default_factory=list)
+    stop_loss: StopLoss = Field(default_factory=StopLoss)
+
+    trigger_conditions: list[str] = Field(default_factory=list)
+    validation_conditions: list[str] = Field(default_factory=list)
+    invalidation_conditions: list[str] = Field(default_factory=list)
+
+    # Context
+    raw_quote: str = ""         # Exact transcript sentence that sourced this
+    analyst_notes: str = ""     # Any extra commentary from the analyst
+
+    # Quality signals
+    confidence: int = Field(default=3, ge=1, le=5)
+    # 1 = very vague, 2 = incomplete, 3 = reasonable, 4 = clear, 5 = explicit with all fields
+
+    # Lifecycle
+    status: SetupStatus = SetupStatus.PENDING_REVIEW
+    status_history: list[StatusHistoryEntry] = Field(default_factory=list)
+
+    # Timestamps
+    extracted_at: datetime = Field(default_factory=datetime.utcnow)
+    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    expires_at: Optional[datetime] = None
+
+    def model_post_init(self, __context):
+        if not self.setup_id:
+            self.setup_id = self._compute_id()
+
+    def _compute_id(self) -> str:
+        """Deterministic ID so re-running on same video never duplicates setups."""
+        key = f"{self.source.video_id}:{self.asset.ticker}:{self.direction.value}"
+        if self.entry.price:
+            key += f":{self.entry.price}"
+        elif self.entry.zone_low:
+            key += f":{self.entry.zone_low}"
+        return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+    @field_validator("confidence")
+    @classmethod
+    def clamp_confidence(cls, v):
+        return max(1, min(5, v))
+
+    def is_actionable(self, min_confidence: int = 2) -> bool:
+        """Returns True if this setup has enough info to be useful."""
+        has_entry = self.entry.price is not None or (
+            self.entry.zone_low is not None and self.entry.zone_high is not None
+        )
+        has_condition = (
+            len(self.trigger_conditions) > 0 or
+            len(self.invalidation_conditions) > 0
+        )
+        return (
+            self.direction != Direction.WATCH and
+            has_entry and
+            has_condition and
+            self.confidence >= min_confidence
+        )
+
+    def to_engine_dict(self) -> dict:
+        """Minimal dict the trading engine needs to monitor this setup."""
+        return {
+            "setup_id": self.setup_id,
+            "ticker": self.asset.ticker,
+            "direction": self.direction.value,
+            "entry_price": self.entry.price,
+            "entry_zone": [self.entry.zone_low, self.entry.zone_high],
+            "targets": [{"price": t.price, "label": t.label} for t in self.targets],
+            "stop_loss": self.stop_loss.price,
+            "trigger_conditions": self.trigger_conditions,
+            "validation_conditions": self.validation_conditions,
+            "invalidation_conditions": self.invalidation_conditions,
+            "status": self.status.value,
+            "expires_at": self.expires_at.isoformat() if self.expires_at else None,
+            "source_video": self.source.video_url,
+        }
+
+
+class ExtractionResult(BaseModel):
+    """Wraps all setups from a single video analysis."""
+    video_id: str
+    video_title: str
+    channel_title: str
+    setups: list[TradeSetup] = Field(default_factory=list)
+    extraction_notes: str = ""
+    llm_model_used: str = ""
+    processed_at: datetime = Field(default_factory=datetime.utcnow)
+    transcript_length_chars: int = 0
+    chunks_processed: int = 1

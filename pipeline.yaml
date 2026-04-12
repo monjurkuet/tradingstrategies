@@ -1,0 +1,41 @@
+api:
+  youtube_base_url: "https://api.datasolved.org/youtube"
+  timeout_seconds: 30
+
+llm:
+  base_url: "https://llm.datasolved.org"
+  model: "gemini-2.5-flash-lite"
+  max_tokens: 4096
+  temperature: 0.1        # Low temperature = more deterministic extraction
+  request_timeout: 120
+
+extraction:
+  strategy: "single_call_first"  # Prefer one request, fall back to chunking if needed
+  single_call_max_chars: 500000  # Conservative cap for single-call Gemini requests
+  chunk_size_chars: 12000  # Fallback chunk size sent to the LLM when chunking is needed
+  chunk_overlap_chars: 500 # Overlap between chunks to avoid missing setups
+  min_confidence: 2        # 1-5, skip setups below this threshold
+  require_entry: true      # Discard setups with no entry price or zone
+  require_condition: true  # Discard setups with no trigger or invalidation
+  max_setups_per_video: 20 # Sanity cap — more than this usually means hallucination
+
+channels:
+  - channel_id: "UCnwxzpFzZNtLH8NgTeAROFA"
+    handle: "ECKrown"
+    title: "Krown"
+  - channel_id: "UCHOP_YfwdMk5hpxbugzC1wA"
+    handle: "ChartChampions"
+    title: "Chart Champions"
+
+fetch:
+  videos_per_channel: 10
+
+storage:
+  database: "trading-signals"
+  collection: "trade_setups"
+  setup_expiry_days: 30   # Auto-invalidate setups older than this
+
+output:
+  export_json: true
+  export_path: "./output/trade_setups.json"
+  log_level: "INFO"

@@ -1,0 +1,218 @@
+"""
+Phase 4 — Store and manage trade setups in MongoDB.
+Upsert strategy ensures safe re-runs. Version history is always preserved.
+"""
+
+import logging
+from datetime import datetime, timedelta
+from typing import Optional
+
+from pymongo import MongoClient, ASCENDING, DESCENDING
+from pymongo.collection import Collection
+
+from schema import ExtractionResult, SetupStatus, TradeSetup
+
+logger = logging.getLogger(__name__)
+
+
+def get_collection(config: dict) -> Collection:
+    client = MongoClient(config["storage"]["mongodb_url"])
+    db = client[config["storage"]["database"]]
+    return db[config["storage"]["collection"]]
+
+
+def ensure_indexes(collection: Collection):
+    """Create indexes for fast engine queries."""
+    try:
+        collection.create_index([("setup_id", ASCENDING)], unique=True)
+        collection.create_index([("status", ASCENDING)])
+        collection.create_index([("asset.ticker", ASCENDING)])
+        collection.create_index([("direction", ASCENDING)])
+        collection.create_index([("source.channel_id", ASCENDING)])
+        collection.create_index([("source.published_at", DESCENDING)])
+        collection.create_index([("entry.price", ASCENDING)])
+        collection.create_index([("expires_at", ASCENDING)])
+        collection.create_index([("confidence", DESCENDING)])
+        logger.info("MongoDB indexes ensured")
+    except Exception as e:
+        logger.warning(f"Index creation warning: {e}")
+
+
+def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
+    """
+    Upsert a single TradeSetup.
+    - If new: insert with full document.
+    - If existing: update non-lifecycle fields, append to history.
+    - Never overwrites status if the engine has already acted on it.
+    
+    Returns: "inserted" | "updated" | "skipped"
+    """
+    now = datetime.utcnow()
+    doc = setup.model_dump(mode="json")
+
+    # Check if already exists
+    existing = collection.find_one({"setup_id": setup.setup_id})
+
+    if existing is None:
+        # Fresh insert
+        doc["_created_at"] = now
+        collection.insert_one(doc)
+        logger.debug(f"Inserted setup {setup.setup_id} ({setup.asset.ticker} {setup.direction})")
+        return "inserted"
+
+    # Already exists — be careful not to overwrite lifecycle state
+    engine_statuses = {
+        SetupStatus.TRIGGERED.value,
+        SetupStatus.ACTIVE.value,
+        SetupStatus.HIT_TP.value,
+        SetupStatus.HIT_SL.value,
+        SetupStatus.INVALIDATED.value,
+        SetupStatus.EXPIRED.value,
+    }
+
+    current_status = existing.get("status", "")
+    
+    # History entry to record this re-extraction
+    history_entry = {
+        "timestamp": now.isoformat(),
+        "old_status": current_status,
+        "new_status": current_status,  # Status unchanged if engine already acted
+        "changed_by": "pipeline_rerun",
+        "notes": "Re-extracted from video",
+    }
+
+    update_fields = {
+        "updated_at": now.isoformat(),
+        "trigger_conditions": doc.get("trigger_conditions", []),
+        "validation_conditions": doc.get("validation_conditions", []),
+        "invalidation_conditions": doc.get("invalidation_conditions", []),
+        "entry": doc.get("entry", {}),
+        "targets": doc.get("targets", []),
+        "stop_loss": doc.get("stop_loss", {}),
+        "raw_quote": doc.get("raw_quote", ""),
+        "confidence": doc.get("confidence", 3),
+        "analyst_notes": doc.get("analyst_notes", ""),
+    }
+
+    # Only update status if engine hasn't touched it yet
+    if current_status not in engine_statuses:
+        update_fields["status"] = doc.get("status", current_status)
+        history_entry["new_status"] = update_fields["status"]
+
+    collection.update_one(
+        {"setup_id": setup.setup_id},
+        {
+            "$set": update_fields,
+            "$push": {"status_history": history_entry},
+        }
+    )
+    logger.debug(f"Updated setup {setup.setup_id} ({setup.asset.ticker})")
+    return "updated"
+
+
+def store_results(
+    results: list[ExtractionResult],
+    config: dict,
+) -> dict:
+    """
+    Store all extraction results.
+    Returns summary counts: inserted, updated, skipped, errors.
+    """
+    collection = get_collection(config)
+    ensure_indexes(collection)
+
+    counts = {"inserted": 0, "updated": 0, "skipped": 0, "errors": 0}
+
+    for result in results:
+        for setup in result.setups:
+            try:
+                action = upsert_setup(setup, collection)
+                counts[action] = counts.get(action, 0) + 1
+            except Exception as e:
+                logger.error(f"Storage error for setup {setup.setup_id}: {e}")
+                counts["errors"] += 1
+
+    logger.info(
+        f"Storage complete — "
+        f"inserted: {counts['inserted']}, "
+        f"updated: {counts['updated']}, "
+        f"skipped: {counts['skipped']}, "
+        f"errors: {counts['errors']}"
+    )
+    return counts
+
+
+def expire_old_setups(config: dict) -> int:
+    """
+    Mark setups as expired if they are older than expiry_days
+    and still in pending/pending_review state.
+    Returns count of expired setups.
+    """
+    collection = get_collection(config)
+    expiry_days = config["storage"].get("setup_expiry_days", 30)
+    cutoff = datetime.utcnow() - timedelta(days=expiry_days)
+
+    result = collection.update_many(
+        {
+            "status": {"$in": [SetupStatus.PENDING.value, SetupStatus.PENDING_REVIEW.value]},
+            "extracted_at": {"$lt": cutoff.isoformat()},
+        },
+        {
+            "$set": {
+                "status": SetupStatus.EXPIRED.value,
+                "updated_at": datetime.utcnow().isoformat(),
+            },
+            "$push": {
+                "status_history": {
+                    "timestamp": datetime.utcnow().isoformat(),
+                    "old_status": "pending",
+                    "new_status": "expired",
+                    "changed_by": "pipeline_expiry",
+                    "notes": f"Auto-expired after {expiry_days} days",
+                }
+            }
+        }
+    )
+
+    count = result.modified_count
+    if count:
+        logger.info(f"Expired {count} old setups")
+    return count
+
+
+def get_pending_setups(config: dict, min_confidence: int = 2) -> list[dict]:
+    """
+    Query for all pending setups ready for the trading engine.
+    Returns plain dicts (engine format).
+    """
+    collection = get_collection(config)
+    docs = collection.find({
+        "status": SetupStatus.PENDING.value,
+        "confidence": {"$gte": min_confidence},
+    }).sort("source.published_at", DESCENDING)
+
+    return [
+        {k: v for k, v in doc.items() if k != "_id"}
+        for doc in docs
+    ]
+
+
+def get_stats(config: dict) -> dict:
+    """Quick summary of what's in the trade_setups collection."""
+    collection = get_collection(config)
+    pipeline = [
+        {"$group": {"_id": "$status", "count": {"$sum": 1}}}
+    ]
+    by_status = {doc["_id"]: doc["count"] for doc in collection.aggregate(pipeline)}
+    
+    top_tickers = list(collection.aggregate([
+        {"$group": {"_id": "$asset.ticker", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+        {"$limit": 10},
+    ]))
+
+    return {
+        "total": collection.count_documents({}),
+        "by_status": by_status,
+        "top_tickers": [{"ticker": d["_id"], "count": d["count"]} for d in top_tickers],
+    }

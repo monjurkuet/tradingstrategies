@@ -1,0 +1,224 @@
+
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: var(--font-sans); color: var(--color-text-primary); }
+  .plan { padding: 1.5rem 0; }
+  .section { margin-bottom: 2rem; }
+  .section-title { font-size: 13px; font-weight: 500; letter-spacing: .08em; text-transform: uppercase; color: var(--color-text-secondary); margin-bottom: 1rem; padding-bottom: 6px; border-bottom: 0.5px solid var(--color-border-tertiary); }
+  .phase-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 8px; }
+  .phase { background: var(--color-background-secondary); border: 0.5px solid var(--color-border-tertiary); border-radius: var(--border-radius-lg); padding: 14px 12px; cursor: pointer; transition: border-color .15s; }
+  .phase:hover { border-color: var(--color-border-primary); }
+  .phase.active { border-color: var(--color-border-info); background: var(--color-background-info); }
+  .phase-num { font-size: 11px; font-weight: 500; color: var(--color-text-secondary); margin-bottom: 4px; }
+  .phase.active .phase-num { color: var(--color-text-info); }
+  .phase-label { font-size: 13px; font-weight: 500; line-height: 1.4; }
+  .phase-sub { font-size: 11px; color: var(--color-text-secondary); margin-top: 4px; line-height: 1.4; }
+  .phase.active .phase-sub { color: var(--color-text-info); }
+  .detail-card { background: var(--color-background-primary); border: 0.5px solid var(--color-border-tertiary); border-radius: var(--border-radius-lg); padding: 1.25rem; }
+  .detail-header { font-size: 16px; font-weight: 500; margin-bottom: 6px; }
+  .detail-desc { font-size: 13px; color: var(--color-text-secondary); line-height: 1.6; margin-bottom: 1rem; }
+  .steps-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .step-item { background: var(--color-background-secondary); border-radius: var(--border-radius-md); padding: 10px 12px; }
+  .step-label { font-size: 12px; font-weight: 500; margin-bottom: 3px; }
+  .step-detail { font-size: 11px; color: var(--color-text-secondary); line-height: 1.5; }
+  .badge { display: inline-block; font-size: 11px; font-weight: 500; padding: 2px 8px; border-radius: 4px; margin-right: 4px; margin-bottom: 4px; }
+  .badge-blue { background: var(--color-background-info); color: var(--color-text-info); }
+  .badge-green { background: var(--color-background-success); color: var(--color-text-success); }
+  .badge-amber { background: var(--color-background-warning); color: var(--color-text-warning); }
+  .badge-red { background: var(--color-background-danger); color: var(--color-text-danger); }
+  .schema-box { font-family: var(--font-mono); font-size: 11px; background: var(--color-background-secondary); border-radius: var(--border-radius-md); padding: 10px; line-height: 1.7; color: var(--color-text-secondary); overflow-x: auto; }
+  .schema-key { color: var(--color-text-info); }
+  .schema-type { color: var(--color-text-warning); }
+  .schema-comment { color: var(--color-text-secondary); opacity: .7; }
+  .flow-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  .flow-node { font-size: 11px; font-weight: 500; padding: 4px 10px; border-radius: 4px; background: var(--color-background-secondary); border: 0.5px solid var(--color-border-secondary); white-space: nowrap; }
+  .flow-arrow { color: var(--color-text-secondary); font-size: 14px; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap; }
+  .tab { font-size: 12px; font-weight: 500; padding: 5px 12px; border-radius: var(--border-radius-md); border: 0.5px solid var(--color-border-secondary); cursor: pointer; background: transparent; color: var(--color-text-secondary); transition: all .15s; }
+  .tab.active { background: var(--color-background-info); border-color: var(--color-border-info); color: var(--color-text-info); }
+  .tab-content { display: none; }
+  .tab-content.active { display: block; }
+  .newbie-card { background: var(--color-background-secondary); border-left: 3px solid var(--color-border-info); border-radius: 0 var(--border-radius-md) var(--border-radius-md) 0; padding: 12px 14px; margin-bottom: 10px; }
+  .newbie-q { font-size: 13px; font-weight: 500; margin-bottom: 4px; }
+  .newbie-a { font-size: 12px; color: var(--color-text-secondary); line-height: 1.6; }
+  h2.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+</style>
+
+<h2 class="sr-only">YouTube-to-Trading-Engine pipeline plan: 5 phases from data fetching to trade lifecycle management</h2>
+
+<div class="plan">
+  <div class="section">
+    <div class="section-title">Pipeline phases — click to explore</div>
+    <div class="phase-row">
+      <div class="phase active" onclick="selectPhase(0)">
+        <div class="phase-num">Phase 1</div>
+        <div class="phase-label">Fetch videos & transcripts</div>
+        <div class="phase-sub">API → top 10 per channel</div>
+      </div>
+      <div class="phase" onclick="selectPhase(1)">
+        <div class="phase-num">Phase 2</div>
+        <div class="phase-label">LLM transcript analysis</div>
+        <div class="phase-sub">Extract raw trade signals</div>
+      </div>
+      <div class="phase" onclick="selectPhase(2)">
+        <div class="phase-num">Phase 3</div>
+        <div class="phase-label">Structured trade schema</div>
+        <div class="phase-sub">Normalized JSON output</div>
+      </div>
+      <div class="phase" onclick="selectPhase(3)">
+        <div class="phase-num">Phase 4</div>
+        <div class="phase-label">Storage & dedup</div>
+        <div class="phase-sub">MongoDB + version tracking</div>
+      </div>
+      <div class="phase" onclick="selectPhase(4)">
+        <div class="phase-num">Phase 5</div>
+        <div class="phase-label">Trading engine feed</div>
+        <div class="phase-sub">Trigger / validate / invalidate</div>
+      </div>
+    </div>
+
+    <div id="detail-0" class="detail-card">
+      <div class="detail-header">Phase 1 — Fetch videos &amp; transcripts</div>
+      <div class="detail-desc">Hit your local API at <code>http://localhost:18080</code> to get the latest 10 videos per channel, then retrieve each transcript. Both channels are already tracked in MongoDB so no re-sync needed.</div>
+      <div class="steps-grid">
+        <div class="step-item"><div class="step-label">GET channel videos</div><div class="step-detail"><code>/api/v1/channels/{channel_id}/videos?limit=10&sort=published_at&order=desc</code></div></div>
+        <div class="step-item"><div class="step-label">GET transcript per video</div><div class="step-detail"><code>/api/v1/transcripts/{video_id}</code> — falls back gracefully if transcript not yet generated</div></div>
+        <div class="step-item"><div class="step-label">Handle missing transcripts</div><div class="step-detail">If a video has no transcript yet, trigger <code>POST /api/v1/videos/transcribe</code> and poll job until complete</div></div>
+        <div class="step-item"><div class="step-label">Channels to process</div><div class="step-detail"><span class="badge badge-blue">Krown (UCnwxzp...)</span><span class="badge badge-green">ChartChampions (UCHOP...)</span> → 20 videos total</div></div>
+      </div>
+    </div>
+
+    <div id="detail-1" class="detail-card" style="display:none">
+      <div class="detail-header">Phase 2 — LLM transcript analysis</div>
+      <div class="detail-desc">Each transcript is sent to the LLM at <code>https://llm.datasolved.org</code> (OpenAI-compatible) with a carefully engineered prompt. The LLM is instructed to think like a trading analyst and extract only actionable, explicitly stated setups — not guesses.</div>
+      <div class="steps-grid">
+        <div class="step-item"><div class="step-label">System prompt design</div><div class="step-detail">Role: senior technical analyst. Task: extract trade setups as structured JSON. Rule: only include what was explicitly stated.</div></div>
+        <div class="step-item"><div class="step-label">Chunking long transcripts</div><div class="step-detail">Transcripts over ~6000 tokens are split into overlapping chunks. Each chunk is analyzed, then results are merged and deduplicated.</div></div>
+        <div class="step-item"><div class="step-label">Multi-pass extraction</div><div class="step-detail">Pass 1: extract all setups. Pass 2: extract conditions per setup. Pass 3: cross-validate — does each setup have entry + at least one condition?</div></div>
+        <div class="step-item"><div class="step-label">JSON mode</div><div class="step-detail">Use <code>response_format: json_object</code> to guarantee parseable output. Schema is provided in the prompt for strict adherence.</div></div>
+      </div>
+    </div>
+
+    <div id="detail-2" class="detail-card" style="display:none">
+      <div class="detail-header">Phase 3 — Structured trade schema</div>
+      <div class="detail-desc">Every extracted setup is normalized into a canonical JSON schema that the trading engine can consume directly. Every field is typed and validated before storage.</div>
+      <div class="schema-box">
+{<br>
+  <span class="schema-key">"setup_id"</span>: <span class="schema-type">string</span>, <span class="schema-comment">// uuid, deterministic from video_id + ticker + direction</span><br>
+  <span class="schema-key">"source"</span>: { <span class="schema-key">"video_id"</span>: <span class="schema-type">str</span>, <span class="schema-key">"channel"</span>: <span class="schema-type">str</span>, <span class="schema-key">"published_at"</span>: <span class="schema-type">datetime</span> },<br>
+  <span class="schema-key">"asset"</span>: { <span class="schema-key">"ticker"</span>: <span class="schema-type">str</span>, <span class="schema-key">"type"</span>: <span class="schema-type">"crypto|stock|forex|commodity"</span> },<br>
+  <span class="schema-key">"direction"</span>: <span class="schema-type">"long|short|watch"</span>,<br>
+  <span class="schema-key">"timeframe"</span>: <span class="schema-type">"scalp|intraday|swing|position"</span>,<br>
+  <span class="schema-key">"entry"</span>: { <span class="schema-key">"price"</span>: <span class="schema-type">float|null</span>, <span class="schema-key">"zone"</span>: [<span class="schema-type">low, high</span>], <span class="schema-key">"type"</span>: <span class="schema-type">"limit|market|breakout"</span> },<br>
+  <span class="schema-key">"targets"</span>: [{ <span class="schema-key">"price"</span>: <span class="schema-type">float</span>, <span class="schema-key">"label"</span>: <span class="schema-type">"TP1|TP2|TP3"</span> }],<br>
+  <span class="schema-key">"stop_loss"</span>: { <span class="schema-key">"price"</span>: <span class="schema-type">float|null</span>, <span class="schema-key">"type"</span>: <span class="schema-type">"hard|mental|trailing"</span> },<br>
+  <span class="schema-key">"trigger_conditions"</span>: [<span class="schema-type">string</span>], <span class="schema-comment">// "breaks above $X", "daily closes above MA200"</span><br>
+  <span class="schema-key">"validation_conditions"</span>: [<span class="schema-type">string</span>], <span class="schema-comment">// confirm entry is still valid</span><br>
+  <span class="schema-key">"invalidation_conditions"</span>: [<span class="schema-type">string</span>], <span class="schema-comment">// cancel/exit the setup</span><br>
+  <span class="schema-key">"confidence"</span>: <span class="schema-type">1-5</span>, <span class="schema-comment">// LLM-assessed certainty of the analyst</span><br>
+  <span class="schema-key">"status"</span>: <span class="schema-type">"pending|triggered|active|hit_tp|hit_sl|invalidated|expired"</span>,<br>
+  <span class="schema-key">"raw_quote"</span>: <span class="schema-type">string</span> <span class="schema-comment">// exact transcript snippet that sourced this setup</span><br>
+}
+      </div>
+    </div>
+
+    <div id="detail-3" class="detail-card" style="display:none">
+      <div class="detail-header">Phase 4 — Storage &amp; deduplication</div>
+      <div class="detail-desc">Setups are stored in MongoDB in a new <code>trade_setups</code> collection. Re-running the pipeline on the same video is safe — existing setups are detected and updated, not duplicated.</div>
+      <div class="steps-grid">
+        <div class="step-item"><div class="step-label">Deterministic setup_id</div><div class="step-detail">SHA hash of (video_id + ticker + direction + entry_price) so the same setup from the same video always gets the same ID</div></div>
+        <div class="step-item"><div class="step-label">Upsert strategy</div><div class="step-detail">MongoDB <code>update_one(filter, $set, upsert=True)</code> — inserts new, updates changed fields on re-run. Status field is never overwritten if engine has already acted.</div></div>
+        <div class="step-item"><div class="step-label">Version history</div><div class="step-detail">Each upsert appends to a <code>history</code> array with timestamp + changed fields. Full audit trail of how a setup evolved.</div></div>
+        <div class="step-item"><div class="step-label">Indexes</div><div class="step-detail">Indexes on: status, asset.ticker, direction, source.published_at, entry.price — for fast engine queries</div></div>
+      </div>
+    </div>
+
+    <div id="detail-4" class="detail-card" style="display:none">
+      <div class="detail-header">Phase 5 — Trading engine feed</div>
+      <div class="detail-desc">The trading engine queries the <code>trade_setups</code> collection for pending setups, monitors price against conditions, and updates status in real-time. The pipeline and engine are fully decoupled — pipeline writes, engine reads and updates status.</div>
+      <div class="flow-row">
+        <div class="flow-node">status: pending</div><div class="flow-arrow">→</div>
+        <div class="flow-node">price hits trigger</div><div class="flow-arrow">→</div>
+        <div class="flow-node">status: triggered</div><div class="flow-arrow">→</div>
+        <div class="flow-node">validation pass</div><div class="flow-arrow">→</div>
+        <div class="flow-node">status: active</div>
+      </div>
+      <div class="flow-row">
+        <div class="flow-node">status: active</div><div class="flow-arrow">→</div>
+        <div class="flow-node">price hits TP1</div><div class="flow-arrow">→</div>
+        <div class="flow-node">status: hit_tp</div>
+      </div>
+      <div class="flow-row">
+        <div class="flow-node">status: active/triggered</div><div class="flow-arrow">→</div>
+        <div class="flow-node">invalidation fires</div><div class="flow-arrow">→</div>
+        <div class="flow-node">status: invalidated</div>
+      </div>
+      <div style="margin-top:10px;">
+        <span class="badge badge-blue">REST endpoint: GET /trade-setups?status=pending</span>
+        <span class="badge badge-green">Webhook: POST /engine/notify on status change</span>
+        <span class="badge badge-amber">Expiry: auto-invalidate setups older than N days</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Implementation files to be created</div>
+    <div class="steps-grid">
+      <div class="step-item"><div class="step-label">pipeline/fetch_videos.py</div><div class="step-detail">Calls your local API, fetches 10 videos per channel, triggers transcription if missing</div></div>
+      <div class="step-item"><div class="step-label">pipeline/analyze_transcript.py</div><div class="step-detail">Sends each transcript to LLM, handles chunking, returns raw extracted JSON</div></div>
+      <div class="step-item"><div class="step-label">pipeline/schema.py</div><div class="step-detail">Pydantic models for TradeSetup, Entry, Target, Conditions, Status lifecycle</div></div>
+      <div class="step-item"><div class="step-label">pipeline/storage.py</div><div class="step-detail">MongoDB upsert logic, dedup by setup_id, version history appender</div></div>
+      <div class="step-item"><div class="step-label">pipeline/run.py</div><div class="step-detail">Main orchestrator — runs all phases end-to-end, CLI args for channel/limit</div></div>
+      <div class="step-item"><div class="step-label">pipeline/prompts.py</div><div class="step-detail">All LLM prompt templates — system, user, schema injection, merge prompt</div></div>
+      <div class="step-item"><div class="step-label">api/trade_setups_router.py</div><div class="step-detail">FastAPI router — GET setups by status/ticker, PATCH status, bulk export</div></div>
+      <div class="step-item"><div class="step-label">config/pipeline.yaml</div><div class="step-detail">LLM endpoint, model name, chunk size, confidence threshold, expiry days</div></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Newbie explainer — click a question</div>
+    <div class="tabs">
+      <button class="tab active" onclick="selectTab('q1')">What is a trade setup?</button>
+      <button class="tab" onclick="selectTab('q2')">What's a trigger condition?</button>
+      <button class="tab" onclick="selectTab('q3')">What does the LLM actually do?</button>
+      <button class="tab" onclick="selectTab('q4')">How does the engine use this?</button>
+      <button class="tab" onclick="selectTab('q5')">What could go wrong?</button>
+    </div>
+    <div id="q1" class="tab-content active">
+      <div class="newbie-card"><div class="newbie-q">What is a trade setup?</div><div class="newbie-a">A trade setup is a plan a trader makes BEFORE entering a trade. It says: "If the price of Bitcoin reaches $95,000, I will buy. My goal (take profit) is $105,000. If it drops to $90,000, I'll sell to stop my losses." The YouTube analysts are basically describing these plans in their videos — we're using AI to pull those plans out of the spoken words automatically.</div></div>
+      <div class="newbie-card"><div class="newbie-q">Long vs Short?</div><div class="newbie-a">Long = betting the price goes UP (you buy now, sell later higher). Short = betting the price goes DOWN (you sell now, buy back later cheaper). The LLM detects which one the analyst is describing.</div></div>
+    </div>
+    <div id="q2" class="tab-content">
+      <div class="newbie-card"><div class="newbie-q">What's a trigger condition?</div><div class="newbie-a">A trigger condition is the specific thing that must happen BEFORE you enter a trade. For example: "Buy only if the daily candle closes above $95,000" — the trigger is that daily candle close. Without a trigger, you're just guessing. The trading engine watches the live price and fires when the trigger condition is met.</div></div>
+      <div class="newbie-card"><div class="newbie-q">Trigger vs Validation vs Invalidation?</div><div class="newbie-a">Trigger = "go signal" — price hit the level. Validation = double-check before committing real money (e.g. volume is high, RSI confirms). Invalidation = "abort signal" — something happened that means the whole setup is no longer valid and we skip or exit it.</div></div>
+    </div>
+    <div id="q3" class="tab-content">
+      <div class="newbie-card"><div class="newbie-q">What does the LLM actually do?</div><div class="newbie-a">The LLM (language model — like a very powerful text reader) reads the full transcript of a YouTube video and acts like a trading analyst's assistant. We give it a strict set of instructions: "Find every trade setup mentioned. Extract the ticker, direction, entry price, stop loss, take profit, and conditions. Return as JSON." It reads the analyst's words and converts them into structured data a computer can act on.</div></div>
+      <div class="newbie-card"><div class="newbie-q">What if the LLM makes things up?</div><div class="newbie-a">This is the biggest risk. We defend against it by: (1) instructing the LLM to only include things explicitly stated in the transcript, (2) requiring a "raw_quote" field — the exact sentence from the transcript that supports each setup, (3) a confidence score so low-certainty setups can be filtered. You should always review setups before the engine acts on them.</div></div>
+    </div>
+    <div id="q4" class="tab-content">
+      <div class="newbie-card"><div class="newbie-q">How does the trading engine use this?</div><div class="newbie-a">The trading engine is a separate piece of software (yours, to be built). It queries the database for setups with status "pending". For each one, it watches live price data. When the price matches the trigger condition, the setup moves to "triggered". The engine then checks validation conditions before marking it "active" (meaning: act now). When price hits a take profit target, it's "hit_tp". When the stop loss fires or the situation is invalidated, it updates accordingly.</div></div>
+      <div class="newbie-card"><div class="newbie-q">Does the pipeline trade automatically?</div><div class="newbie-a">No. The pipeline only READS videos and WRITES trade setups to a database. What you do with those setups (paper trade, auto-execute, just monitor) is entirely up to your trading engine. This pipeline is purely the "intelligence extraction" layer.</div></div>
+    </div>
+    <div id="q5" class="tab-content">
+      <div class="newbie-card"><div class="newbie-q">What could go wrong?</div><div class="newbie-a"><strong>LLM hallucination:</strong> The model invents a price or condition not in the transcript. Mitigation: raw_quote field, human review layer. <strong>Stale setups:</strong> An analyst said "buy at $95k" weeks ago but price has moved far away. Mitigation: expiry timestamps, status auto-invalidation. <strong>Vague language:</strong> "I'm watching this level" — is that a setup or commentary? Mitigation: confidence scoring, only extract setups with clear entry/condition. <strong>Missing transcripts:</strong> Some videos may fail transcription. Mitigation: retry logic, skip gracefully.</div></div>
+      <div class="newbie-card"><div class="newbie-q">Should I fully automate this?</div><div class="newbie-a">Not at first. Recommended flow: pipeline runs → setups go to DB with status "pending_review" → you or a human reviews and approves → approved setups move to "pending" for the engine. Once you trust the accuracy (after many verified setups), you can auto-promote high-confidence ones.</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+function selectPhase(i) {
+  document.querySelectorAll('.phase').forEach((p,idx) => p.classList.toggle('active', idx===i));
+  for(let j=0;j<5;j++) {
+    const el = document.getElementById('detail-'+j);
+    if(el) el.style.display = j===i ? 'block' : 'none';
+  }
+}
+function selectTab(id) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+  document.getElementById(id).classList.add('active');
+  event.target.classList.add('active');
+}
+</script>
