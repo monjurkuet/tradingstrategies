@@ -97,8 +97,9 @@ class StorageTests(unittest.TestCase):
         self.assertIsNotNone(stored)
         self.assertEqual(stored["status"], SetupStatus.PENDING_REVIEW.value)
         self.assertEqual(stored["status_history"], [])
-        self.assertEqual(stored["extracted_at"], "2026-04-10T10:05:00")
-        self.assertEqual(stored["updated_at"], "2026-04-10T10:06:00")
+        # Datetime fields are now stored as native BSON datetime objects
+        self.assertIsInstance(stored["extracted_at"], datetime)
+        self.assertIsInstance(stored["updated_at"], datetime)
         self.assertIsNone(stored["expires_at"])
         self.assertIsInstance(stored["_created_at"], datetime)
 
@@ -203,8 +204,8 @@ class StorageTests(unittest.TestCase):
         status: SetupStatus,
         ticker: str = "BTC",
         published_at: str = "2026-04-10T10:00:00",
-        extracted_at: str = "2026-04-10T10:05:00",
-        updated_at: str = "2026-04-10T10:06:00",
+        extracted_at: datetime | str = "2026-04-10T10:05:00",
+        updated_at: datetime | str = "2026-04-10T10:06:00",
         confidence: int = 4,
         quality_gate_passed: bool = True,
         judge_verdict: ReviewVerdict = ReviewVerdict.ACCEPT,
@@ -221,6 +222,11 @@ class StorageTests(unittest.TestCase):
             judge_verdict=judge_verdict,
         ).model_dump(mode="json")
         doc["_id"] = _id
+        # Convert to datetime if string (for BSON datetime storage)
+        if isinstance(extracted_at, str):
+            extracted_at = datetime.fromisoformat(extracted_at)
+        if isinstance(updated_at, str):
+            updated_at = datetime.fromisoformat(updated_at)
         doc["extracted_at"] = extracted_at
         doc["updated_at"] = updated_at
         doc["status_history"] = status_history or []
@@ -721,12 +727,155 @@ class StorageUsesLifecycleHelpersTests(unittest.TestCase):
             # Verify the helper was called
             mock_build.assert_called_once()
             call_kwargs = mock_build.call_args
-            self.assertEqual(call_kwargs.args[0], SetupStatus.PENDING)
-            self.assertEqual(call_kwargs.args[1], SetupStatus.PENDING)
+        self.assertEqual(call_kwargs.args[0], SetupStatus.PENDING)
+        self.assertEqual(call_kwargs.args[1], SetupStatus.PENDING)
 
-            stored = collection.find_one({"setup_id": "setup-history-test"})
-            # Verify the returned entry was used
-            self.assertEqual(stored["status_history"][-1]["changed_by"], "pipeline_rerun")
+        stored = collection.find_one({"setup_id": "setup-history-test"})
+        # Verify the returned entry was used
+        self.assertEqual(stored["status_history"][-1]["changed_by"], "pipeline_rerun")
+
+
+class DatetimeHelpersTests(unittest.TestCase):
+    """Test canonical datetime helpers for BSON storage."""
+
+    def test_utc_now_returns_naive_datetime(self) -> None:
+        """utc_now() should return naive datetime (no timezone)."""
+        from setup_state import utc_now
+
+        result = utc_now()
+        self.assertIsInstance(result, datetime)
+        self.assertIsNone(result.tzinfo)
+
+    def test_to_bson_datetime_converts_iso_string(self) -> None:
+        """to_bson_datetime should parse ISO strings to naive datetime."""
+        from setup_state import to_bson_datetime
+
+        result = to_bson_datetime("2026-04-10T10:05:00")
+        self.assertIsInstance(result, datetime)
+        self.assertEqual(result.year, 2026)
+        self.assertEqual(result.month, 4)
+        self.assertEqual(result.day, 10)
+        self.assertEqual(result.hour, 10)
+        self.assertEqual(result.minute, 5)
+        self.assertIsNone(result.tzinfo)
+
+    def test_to_bson_datetime_passes_through_naive_datetime(self) -> None:
+        """to_bson_datetime should pass through naive datetimes unchanged."""
+        from setup_state import to_bson_datetime
+
+        dt = datetime(2026, 4, 10, 10, 5, 0)
+        result = to_bson_datetime(dt)
+        self.assertEqual(result, dt)
+        self.assertIsNone(result.tzinfo)
+
+    def test_to_bson_datetime_strips_timezone(self) -> None:
+        """to_bson_datetime should convert timezone-aware to naive UTC."""
+        from setup_state import to_bson_datetime
+        from datetime import timezone
+
+        # Create a timezone-aware datetime
+        dt = datetime(2026, 4, 10, 10, 5, 0, tzinfo=timezone.utc)
+        result = to_bson_datetime(dt)
+        self.assertIsNone(result.tzinfo)
+        self.assertEqual(result.year, 2026)
+
+    def test_build_status_history_entry_returns_bson_datetime(self) -> None:
+        """build_status_history_entry should return native datetime, not ISO string."""
+        from setup_state import build_status_history_entry
+
+        entry = build_status_history_entry("pending", "pending", changed_by="test")
+        self.assertIn("timestamp", entry)
+        self.assertIsInstance(entry["timestamp"], datetime)
+
+    def test_build_status_history_entry_accepts_datetime_timestamp(self) -> None:
+        """build_status_history_entry should accept datetime timestamp param."""
+        from setup_state import build_status_history_entry
+
+        ts = datetime(2025, 1, 15, 12, 30, 0)
+        entry = build_status_history_entry("pending", "pending", timestamp=ts, changed_by="test")
+        self.assertIsInstance(entry["timestamp"], datetime)
+        self.assertEqual(entry["timestamp"], ts)
+
+    def test_build_status_history_entry_accepts_iso_string_timestamp(self) -> None:
+        """build_status_history_entry should accept ISO string timestamp param."""
+        from setup_state import build_status_history_entry
+
+        entry = build_status_history_entry(
+            "pending", "pending", timestamp="2025-01-15T12:30:00", changed_by="test"
+        )
+        self.assertIsInstance(entry["timestamp"], datetime)
+        self.assertEqual(entry["timestamp"].year, 2025)
+        self.assertEqual(entry["timestamp"].month, 1)
+        self.assertEqual(entry["timestamp"].day, 15)
+
+
+class BSONDatetimeStorageTests(unittest.TestCase):
+    """Test that storage layer stores native BSON datetimes."""
+
+    def setUp(self) -> None:
+        from tests.fakes import FakeCollection
+        self.FakeCollection = FakeCollection
+
+    def make_setup(self, setup_id: str = "test-setup") -> TradeSetup:
+        return TradeSetup(
+            setup_id=setup_id,
+            source=SourceInfo(
+                video_id="video-1",
+                video_title="Test Video",
+                channel_id="channel-1",
+                channel_title="Test Channel",
+                published_at="2026-04-10T10:00:00",
+                video_url="https://example.com/watch?v=video-1",
+            ),
+            asset=AssetInfo(ticker="BTC"),
+            direction=Direction.LONG,
+            entry=PriceEntry(price=50000.0),
+            targets=[TakeProfit(price=52000.0, label="TP1")],
+            stop_loss=StopLoss(price=49000.0),
+            status=SetupStatus.PENDING,
+        )
+
+    def test_inserted_document_has_datetime_fields(self) -> None:
+        """New inserts should store datetime fields as native BSON datetime."""
+        collection = self.FakeCollection()
+        setup = self.make_setup()
+
+        upsert_setup(setup, collection)
+
+        stored = collection.find_one({"setup_id": setup.setup_id})
+        self.assertIsInstance(stored["extracted_at"], datetime)
+        self.assertIsInstance(stored["updated_at"], datetime)
+        self.assertIsInstance(stored["_created_at"], datetime)
+
+    def test_update_pushes_datetime_in_status_history(self) -> None:
+        """Status history entries should use native datetime, not ISO strings."""
+        collection = self.FakeCollection()
+
+        # Insert initial
+        setup = self.make_setup()
+        upsert_setup(setup, collection)
+
+        # Update with rerun
+        rerun = self.make_setup()
+        upsert_setup(rerun, collection)
+
+        stored = collection.find_one({"setup_id": setup.setup_id})
+        self.assertTrue(len(stored["status_history"]) > 0)
+        # The history entry timestamp should be a datetime object
+        self.assertIsInstance(stored["status_history"][-1]["timestamp"], datetime)
+
+    def test_updated_at_is_datetime_not_string(self) -> None:
+        """updated_at field should be datetime, not ISO string."""
+        collection = self.FakeCollection()
+
+        setup = self.make_setup()
+        upsert_setup(setup, collection)
+
+        rerun = self.make_setup()
+        upsert_setup(rerun, collection)
+
+        stored = collection.find_one({"setup_id": setup.setup_id})
+        self.assertIsInstance(stored["updated_at"], datetime)
 
 
 if __name__ == "__main__":

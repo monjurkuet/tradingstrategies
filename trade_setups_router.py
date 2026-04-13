@@ -1,5 +1,4 @@
-"""
-Trade Setups API Router — exposes extracted setups to the trading engine.
+"""Trade Setups API Router — exposes extracted setups to the trading engine.
 
 Usage in main.py:
     from trade_setups_router import router as trade_setups_router
@@ -14,7 +13,12 @@ from pydantic import BaseModel
 from pymongo import MongoClient, DESCENDING
 
 from config import load_config
-from setup_state import SetupStatus, build_status_history_entry, can_transition
+from setup_state import (
+    SetupStatus,
+    build_status_history_entry,
+    can_transition,
+    utc_now,
+)
 
 router = APIRouter(prefix="/api/v1/trade-setups", tags=["Trade Setups"])
 
@@ -200,7 +204,7 @@ def update_status(setup_id: str, body: StatusUpdate):
             detail=f"Invalid transition from {old_status} to {new_status.value}"
         )
 
-    now = datetime.utcnow().isoformat()
+    now = utc_now()
 
     history_entry = build_status_history_entry(
         old_status,
@@ -217,9 +221,10 @@ def update_status(setup_id: str, body: StatusUpdate):
         }
     )
 
+    # API response serializes datetime to ISO string for JSON
     return {
         "setup_id": setup_id,
         "old_status": old_status,
         "new_status": new_status.value,
-        "updated_at": now,
+        "updated_at": now.isoformat(),
     }

@@ -112,16 +112,13 @@ class SetupStateTests(unittest.TestCase):
             timestamp=timestamp,
         )
 
-        self.assertEqual(
-            entry,
-            {
-                "timestamp": "2026-04-15T16:20:00",
-                "old_status": "pending",
-                "new_status": "triggered",
-                "changed_by": "engine-runner",
-                "notes": "trigger fired",
-            },
-        )
+        # Entry now returns native datetime, not ISO string
+        self.assertIsInstance(entry["timestamp"], datetime)
+        self.assertEqual(entry["timestamp"], timestamp)
+        self.assertEqual(entry["old_status"], "pending")
+        self.assertEqual(entry["new_status"], "triggered")
+        self.assertEqual(entry["changed_by"], "engine-runner")
+        self.assertEqual(entry["notes"], "trigger fired")
 
     def test_build_status_history_entry_defaults_and_rejects_invalid_statuses(self) -> None:
         entry = build_status_history_entry("pending_review", SetupStatus.PENDING)
@@ -130,7 +127,8 @@ class SetupStateTests(unittest.TestCase):
         self.assertEqual(entry["new_status"], "pending")
         self.assertEqual(entry["changed_by"], "pipeline")
         self.assertIsNone(entry["notes"])
-        self.assertIsInstance(datetime.fromisoformat(entry["timestamp"]), datetime)
+        # Timestamp is now a native datetime object
+        self.assertIsInstance(entry["timestamp"], datetime)
 
         with self.assertRaises(ValueError):
             build_status_history_entry("pending_review", "not-a-status")

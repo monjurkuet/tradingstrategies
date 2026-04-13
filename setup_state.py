@@ -2,8 +2,43 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
+
+
+# ── Canonical Datetime Helpers ────────────────────────────────────────────────
+# Storage layer should always use native datetime objects (BSON).
+# Serialization to ISO strings happens only at API boundaries.
+
+def utc_now() -> datetime:
+    """Return current UTC datetime for MongoDB storage."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def to_bson_datetime(dt: datetime | str) -> datetime:
+    """
+    Normalize a datetime or ISO string to a naive UTC datetime for BSON storage.
+
+    MongoDB stores datetimes as UTC. We use naive datetimes (no timezone)
+    to match BSON's representation.
+    """
+    if isinstance(dt, datetime):
+        # If timezone-aware, convert to UTC and make naive
+        if dt.tzinfo is not None:
+            return dt.astimezone(timezone.utc).replace(tzinfo=None)
+        return dt
+    # Parse ISO string to datetime
+    if isinstance(dt, str):
+        parsed = datetime.fromisoformat(dt)
+        if parsed.tzinfo is not None:
+            return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+        return parsed
+    raise TypeError(f"Expected datetime or str, got {type(dt)!r}")
+
+
+def normalize_history_timestamp(ts: datetime | str) -> datetime:
+    """Alias for to_bson_datetime for history entry timestamps."""
+    return to_bson_datetime(ts)
 
 
 class SetupStatus(str, Enum):
@@ -143,11 +178,21 @@ def build_status_history_entry(
     *,
     changed_by: str = "pipeline",
     notes: str | None = None,
-    timestamp: datetime | None = None,
-) -> dict[str, str | None]:
+    timestamp: datetime | str | None = None,
+) -> dict:
+    """
+    Build a status_history entry dict with native datetime timestamp.
+
+    Returns a dict suitable for MongoDB storage with:
+    - timestamp: native datetime (BSON datetime)
+    - old_status: str value of the status enum
+    - new_status: str value of the status enum
+    - changed_by: who made the change
+    - notes: optional notes
+    """
     current = _coerce_status(old_status)
     target = _coerce_status(new_status)
-    when = (timestamp or datetime.utcnow()).isoformat()
+    when = normalize_history_timestamp(timestamp or utc_now())
 
     return {
         "timestamp": when,
@@ -167,8 +212,11 @@ __all__ = [
     "build_status_history_entry",
     "can_transition",
     "is_engine_owned_status",
+    "normalize_history_timestamp",
+    "to_bson_datetime",
     "transition_on_review_accept",
     "transition_on_review_rejection",
     "transition_on_review_skip",
     "transition_on_review_unavailable",
+    "utc_now",
 ]

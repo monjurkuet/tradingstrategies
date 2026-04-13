@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from copy import deepcopy
+from datetime import datetime
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -624,12 +625,12 @@ class TradeSetupsRouterTests(unittest.TestCase):
             ]
         )
 
+        fixed_dt = datetime(2026, 4, 15, 16, 20, 0)
         fixed_now = "2026-04-15T16:20:00"
-        with patch("trade_setups_router.datetime") as mock_datetime:
-            mock_datetime.utcnow.return_value.isoformat.return_value = fixed_now
+        with patch("trade_setups_router.utc_now", return_value=fixed_dt):
             with patch("trade_setups_router.build_status_history_entry") as mock_build:
                 mock_build.return_value = {
-                    "timestamp": fixed_now,
+                    "timestamp": fixed_dt,
                     "old_status": "pending",
                     "new_status": "triggered",
                     "changed_by": "engine-runner",
@@ -657,12 +658,12 @@ class TradeSetupsRouterTests(unittest.TestCase):
 
         stored_doc = self.collection.find_one({"setup_id": "btc-long-pending"})
         self.assertEqual(stored_doc["status"], "triggered")
-        self.assertEqual(stored_doc["updated_at"], fixed_now)
+        self.assertEqual(stored_doc["updated_at"], fixed_dt)
         self.assertEqual(
             stored_doc["status_history"],
             [
                 {
-                    "timestamp": fixed_now,
+                    "timestamp": fixed_dt,
                     "old_status": "pending",
                     "new_status": "triggered",
                     "changed_by": "engine-runner",

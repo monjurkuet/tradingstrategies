@@ -1,10 +1,9 @@
-"""
-Phase 4 — Store and manage trade setups in MongoDB.
+"""Phase 4 — Store and manage trade setups in MongoDB.
 Upsert strategy ensures safe re-runs. Version history is always preserved.
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Optional
 
 from asset_scope import get_allowed_trade_tickers
@@ -12,7 +11,11 @@ from pymongo import MongoClient, ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
 from schema import ExtractionResult, SetupStatus, TradeSetup
-from setup_state import build_status_history_entry, is_engine_owned_status
+from setup_state import (
+    build_status_history_entry,
+    is_engine_owned_status,
+    utc_now,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +54,7 @@ def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
     
     Returns: "inserted" | "updated" | "skipped"
     """
-    now = datetime.utcnow()
+    now = utc_now()
     doc = setup.model_dump(mode="json")
 
     # Check if already exists
@@ -60,6 +63,9 @@ def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
     if existing is None:
         # Fresh insert
         doc["_created_at"] = now
+        # Ensure datetime fields are stored as native BSON datetime
+        doc["extracted_at"] = now
+        doc["updated_at"] = now
         collection.insert_one(doc)
         logger.debug(f"Inserted setup {setup.setup_id} ({setup.asset.ticker} {setup.direction})")
         return "inserted"
@@ -78,7 +84,7 @@ def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
     
     # History entry to record this re-extraction
     history_entry = {
-        "timestamp": now.isoformat(),
+        "timestamp": now,
         "old_status": current_status,
         "new_status": current_status,  # Status unchanged if engine already acted
         "changed_by": "pipeline_rerun",
@@ -86,7 +92,7 @@ def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
     }
 
     update_fields = {
-        "updated_at": now.isoformat(),
+        "updated_at": now,
         "trigger_conditions": doc.get("trigger_conditions", []),
         "validation_conditions": doc.get("validation_conditions", []),
         "invalidation_conditions": doc.get("invalidation_conditions", []),
@@ -166,23 +172,26 @@ def expire_old_setups(config: dict) -> int:
     and still in pending/pending_review state.
     Returns count of expired setups.
     """
+    from datetime import timedelta
+    
     collection = get_collection(config)
     expiry_days = config["storage"].get("setup_expiry_days", 30)
-    cutoff = datetime.utcnow() - timedelta(days=expiry_days)
+    now = utc_now()
+    cutoff = now - timedelta(days=expiry_days)
 
     result = collection.update_many(
         {
             "status": {"$in": [SetupStatus.PENDING.value, SetupStatus.PENDING_REVIEW.value]},
-            "extracted_at": {"$lt": cutoff.isoformat()},
+            "extracted_at": {"$lt": cutoff},
         },
         {
             "$set": {
                 "status": SetupStatus.EXPIRED.value,
-                "updated_at": datetime.utcnow().isoformat(),
+                "updated_at": now,
             },
             "$push": {
                 "status_history": {
-                    "timestamp": datetime.utcnow().isoformat(),
+                    "timestamp": now,
                     "old_status": "pending",
                     "new_status": "expired",
                     "changed_by": "pipeline_expiry",
@@ -209,7 +218,7 @@ def skip_out_of_scope_pending_setups(config: dict) -> int:
         return 0
 
     collection = get_collection(config)
-    now = datetime.utcnow().isoformat()
+    now = utc_now()
     result = collection.update_many(
         {
             "status": {"$in": [SetupStatus.PENDING.value, SetupStatus.PENDING_REVIEW.value]},
