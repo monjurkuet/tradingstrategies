@@ -79,6 +79,70 @@ class TradeSetupsRouterTests(unittest.TestCase):
             "quality_issues": [],
         }
 
+    def make_list_contract_documents(self) -> list[dict]:
+        return [
+            self.make_doc(
+                _id="mongo-btc-long",
+                setup_id="btc-long-pending",
+                ticker="BTC",
+                direction="long",
+                channel_id="alpha-id",
+                channel_title="Alpha",
+                published_at="2026-04-12T10:00:00",
+                confidence=4,
+                quality_gate_passed=True,
+                status="pending",
+            ),
+            self.make_doc(
+                _id="mongo-eth-short",
+                setup_id="eth-short-pending",
+                ticker="ETH",
+                direction="short",
+                channel_id="beta-id",
+                channel_title="Beta",
+                published_at="2026-04-11T09:00:00",
+                confidence=3,
+                quality_gate_passed=True,
+                status="pending",
+            ),
+            self.make_doc(
+                _id="mongo-sol-watch",
+                setup_id="sol-watch-review",
+                ticker="SOL",
+                direction="watch",
+                channel_id="alpha-id",
+                channel_title="Alpha",
+                published_at="2026-04-13T08:00:00",
+                confidence=5,
+                quality_gate_passed=True,
+                status="pending_review",
+            ),
+            self.make_doc(
+                _id="mongo-btc-short-failed-quality",
+                setup_id="btc-short-failed-quality",
+                ticker="BTC",
+                direction="short",
+                channel_id="gamma-id",
+                channel_title="Gamma",
+                published_at="2026-04-14T07:00:00",
+                confidence=5,
+                quality_gate_passed=False,
+                status="pending",
+            ),
+            self.make_doc(
+                _id="mongo-ada-low-confidence",
+                setup_id="ada-long-low-confidence",
+                ticker="ADA",
+                direction="long",
+                channel_id="delta-id",
+                channel_title="Delta",
+                published_at="2026-04-10T08:00:00",
+                confidence=1,
+                quality_gate_passed=True,
+                status="pending",
+            ),
+        ]
+
     def test_list_setups_defaults_return_current_contract_shape(self) -> None:
         documents = [
             self.make_doc(
@@ -267,6 +331,65 @@ class TradeSetupsRouterTests(unittest.TestCase):
                     [setup["setup_id"] for setup in response.json()["setups"]],
                     expected_ids,
                 )
+
+    def test_list_setups_supports_status_filter(self) -> None:
+        client = self.make_client(self.make_list_contract_documents())
+
+        cases = [
+            ("pending", "/api/v1/trade-setups/?status=pending", ["btc-short-failed-quality", "btc-long-pending", "eth-short-pending"]),
+            ("pending_review", "/api/v1/trade-setups/?status=pending_review", ["sol-watch-review"]),
+        ]
+
+        for status, path, expected_ids in cases:
+            with self.subTest(status=status):
+                response = client.get(path)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["total"], len(expected_ids))
+                self.assertEqual(response.json()["returned"], len(expected_ids))
+                self.assertEqual(response.json()["skip"], 0)
+                self.assertEqual(response.json()["limit"], 50)
+                self.assertEqual(
+                    [setup["setup_id"] for setup in response.json()["setups"]],
+                    expected_ids,
+                )
+
+    def test_list_setups_supports_quality_gate_passed_filter(self) -> None:
+        client = self.make_client(self.make_list_contract_documents())
+
+        cases = [
+            (True, "/api/v1/trade-setups/?quality_gate_passed=true", ["sol-watch-review", "btc-long-pending", "eth-short-pending"]),
+            (False, "/api/v1/trade-setups/?quality_gate_passed=false", ["btc-short-failed-quality"]),
+        ]
+
+        for quality_gate_passed, path, expected_ids in cases:
+            with self.subTest(quality_gate_passed=quality_gate_passed):
+                response = client.get(path)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["total"], len(expected_ids))
+                self.assertEqual(response.json()["returned"], len(expected_ids))
+                self.assertEqual(response.json()["skip"], 0)
+                self.assertEqual(response.json()["limit"], 50)
+                self.assertEqual(
+                    [setup["setup_id"] for setup in response.json()["setups"]],
+                    expected_ids,
+                )
+
+    def test_list_setups_supports_skip_and_limit_pagination(self) -> None:
+        client = self.make_client(self.make_list_contract_documents())
+
+        response = client.get("/api/v1/trade-setups/?skip=1&limit=2")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total"], 4)
+        self.assertEqual(response.json()["returned"], 2)
+        self.assertEqual(response.json()["skip"], 1)
+        self.assertEqual(response.json()["limit"], 2)
+        self.assertEqual(
+            [setup["setup_id"] for setup in response.json()["setups"]],
+            ["sol-watch-review", "btc-long-pending"],
+        )
 
     def test_export_json_defaults_return_engine_payload_shape_and_count(self) -> None:
         documents = [
