@@ -18,7 +18,7 @@ from prompts import (
     build_refiner_prompt,
     build_video_reconciler_prompt,
 )
-from quality import consolidate_setups
+from dedup import consolidate_setups
 from gating import apply_requirement_filters
 from schema import (
     ExtractionMetrics,
