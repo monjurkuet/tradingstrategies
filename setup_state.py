@@ -70,6 +70,21 @@ ENGINE_OWNED_STATUSES: frozenset[SetupStatus] = frozenset(
     }
 )
 
+REVIEW_ACCEPT_SOURCE_STATUSES: frozenset[SetupStatus] = frozenset(
+    {
+        SetupStatus.PENDING_REVIEW,
+        SetupStatus.PENDING,
+    }
+)
+
+REVIEW_SKIP_SOURCE_STATUSES: frozenset[SetupStatus] = frozenset(
+    {
+        SetupStatus.PENDING_REVIEW,
+        SetupStatus.PENDING,
+        SetupStatus.SKIPPED,
+    }
+)
+
 
 def _coerce_status(status: SetupStatus | str) -> SetupStatus:
     if isinstance(status, SetupStatus):
@@ -96,6 +111,32 @@ def can_transition(old_status: SetupStatus | str, new_status: SetupStatus | str)
     return target in ALLOWED_STATUS_TRANSITIONS[current]
 
 
+def transition_on_review_accept(status: SetupStatus | str) -> SetupStatus:
+    """Normalize an accepted review outcome to the engine-visible pending state."""
+    current = _coerce_status(status)
+    if current not in REVIEW_ACCEPT_SOURCE_STATUSES:
+        raise ValueError(f"Cannot accept review outcome from status {current.value!r}")
+    return SetupStatus.PENDING
+
+
+def transition_on_review_skip(status: SetupStatus | str) -> SetupStatus:
+    """Normalize a non-actionable review outcome to the shared skipped state."""
+    current = _coerce_status(status)
+    if current not in REVIEW_SKIP_SOURCE_STATUSES:
+        raise ValueError(f"Cannot mark review outcome as skipped from status {current.value!r}")
+    return SetupStatus.SKIPPED
+
+
+def transition_on_review_rejection(status: SetupStatus | str) -> SetupStatus:
+    """Collapse a rejected review outcome into the shared skipped lifecycle state."""
+    return transition_on_review_skip(status)
+
+
+def transition_on_review_unavailable(status: SetupStatus | str) -> SetupStatus:
+    """Collapse an unavailable/failed review outcome into the shared skipped state."""
+    return transition_on_review_skip(status)
+
+
 def build_status_history_entry(
     old_status: SetupStatus | str,
     new_status: SetupStatus | str,
@@ -120,8 +161,14 @@ def build_status_history_entry(
 __all__ = [
     "ALLOWED_STATUS_TRANSITIONS",
     "ENGINE_OWNED_STATUSES",
+    "REVIEW_ACCEPT_SOURCE_STATUSES",
+    "REVIEW_SKIP_SOURCE_STATUSES",
     "SetupStatus",
     "build_status_history_entry",
     "can_transition",
     "is_engine_owned_status",
+    "transition_on_review_accept",
+    "transition_on_review_rejection",
+    "transition_on_review_skip",
+    "transition_on_review_unavailable",
 ]

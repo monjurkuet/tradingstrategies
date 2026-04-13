@@ -87,8 +87,8 @@ class SourceInfo(BaseModel):
 
 class StatusHistoryEntry(BaseModel):
     timestamp: datetime
-    old_status: str
-    new_status: str
+    old_status: SetupStatus
+    new_status: SetupStatus
     changed_by: str = "pipeline"   # "pipeline", "engine", "human"
     notes: Optional[str] = None
 

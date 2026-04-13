@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime
 
 from schema import SetupStatus as SchemaSetupStatus
+from schema import StatusHistoryEntry
 from setup_state import (
     ALLOWED_STATUS_TRANSITIONS,
     ENGINE_OWNED_STATUSES,
@@ -11,12 +12,28 @@ from setup_state import (
     build_status_history_entry,
     can_transition,
     is_engine_owned_status,
+    transition_on_review_accept,
+    transition_on_review_rejection,
+    transition_on_review_skip,
+    transition_on_review_unavailable,
 )
 
 
 class SetupStateTests(unittest.TestCase):
     def test_schema_re_exports_canonical_setup_status(self) -> None:
         self.assertIs(SchemaSetupStatus, SetupStatus)
+
+    def test_status_history_entry_uses_canonical_setup_status_values(self) -> None:
+        entry = StatusHistoryEntry(
+            timestamp=datetime(2026, 4, 15, 16, 20, 0),
+            old_status="pending_review",
+            new_status="pending",
+        )
+
+        self.assertIsInstance(entry.old_status, SetupStatus)
+        self.assertIsInstance(entry.new_status, SetupStatus)
+        self.assertEqual(entry.old_status, SetupStatus.PENDING_REVIEW)
+        self.assertEqual(entry.new_status, SetupStatus.PENDING)
 
     def test_allowed_status_transitions_cover_full_enum_and_terminal_states(self) -> None:
         self.assertEqual(set(ALLOWED_STATUS_TRANSITIONS), set(SetupStatus))
@@ -52,6 +69,37 @@ class SetupStateTests(unittest.TestCase):
         self.assertFalse(can_transition(SetupStatus.HIT_TP, SetupStatus.PENDING))
         self.assertFalse(can_transition("skipped", "active"))
         self.assertFalse(can_transition("not-a-status", "pending"))
+
+    def test_review_transition_helpers_only_allow_review_owned_paths(self) -> None:
+        self.assertEqual(
+            transition_on_review_accept(SetupStatus.PENDING_REVIEW),
+            SetupStatus.PENDING,
+        )
+        self.assertEqual(
+            transition_on_review_accept("pending"),
+            SetupStatus.PENDING,
+        )
+        self.assertEqual(
+            transition_on_review_rejection(SetupStatus.PENDING_REVIEW),
+            SetupStatus.SKIPPED,
+        )
+        self.assertEqual(
+            transition_on_review_unavailable("pending"),
+            SetupStatus.SKIPPED,
+        )
+        self.assertEqual(
+            transition_on_review_skip(SetupStatus.SKIPPED),
+            SetupStatus.SKIPPED,
+        )
+
+        with self.assertRaises(ValueError):
+            transition_on_review_accept(SetupStatus.ACTIVE)
+
+        with self.assertRaises(ValueError):
+            transition_on_review_rejection(SetupStatus.HIT_TP)
+
+        with self.assertRaises(ValueError):
+            transition_on_review_unavailable(SetupStatus.ACTIVE)
 
     def test_build_status_history_entry_normalizes_enums_and_datetime(self) -> None:
         timestamp = datetime(2026, 4, 15, 16, 20, 0)
