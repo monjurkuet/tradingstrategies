@@ -19,6 +19,7 @@ class TradeSetupsRouterTests(unittest.TestCase):
         self.addCleanup(client.close)
 
         collection = FakeCollection(documents)
+        self.collection = collection
         collection_patcher = patch("trade_setups_router.get_collection", return_value=collection)
         collection_patcher.start()
         self.addCleanup(collection_patcher.stop)
@@ -525,6 +526,146 @@ class TradeSetupsRouterTests(unittest.TestCase):
                     },
                 ],
             },
+        )
+
+    def test_get_setup_returns_404_for_missing_setup_id(self) -> None:
+        client = self.make_client(self.make_list_contract_documents())
+
+        response = client.get("/api/v1/trade-setups/missing-setup")
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json(), {"detail": "Setup missing-setup not found"})
+
+    def test_get_stats_returns_current_summary_contract(self) -> None:
+        client = self.make_client(self.make_list_contract_documents())
+
+        response = client.get("/api/v1/trade-setups/stats/summary")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "total_setups": 5,
+                "quality_gate_passed": 4,
+                "by_status": {"pending": 4, "pending_review": 1},
+                "by_judge_verdict": {"accept": 4, "reject": 1},
+                "top_tickers": [
+                    {"ticker": "BTC", "count": 2},
+                    {"ticker": "ETH", "count": 1},
+                    {"ticker": "SOL", "count": 1},
+                    {"ticker": "ADA", "count": 1},
+                ],
+                "by_channel": [
+                    {"channel": "Alpha", "count": 2},
+                    {"channel": "Beta", "count": 1},
+                    {"channel": "Gamma", "count": 1},
+                    {"channel": "Delta", "count": 1},
+                ],
+            },
+        )
+
+    def test_update_status_rejects_invalid_status_without_mutating_setup(self) -> None:
+        client = self.make_client(
+            [
+                self.make_doc(
+                    _id="mongo-btc-long",
+                    setup_id="btc-long-pending",
+                    ticker="BTC",
+                    direction="long",
+                    channel_id="alpha-id",
+                    channel_title="Alpha",
+                    published_at="2026-04-12T10:00:00",
+                    confidence=4,
+                    quality_gate_passed=True,
+                    status="pending",
+                )
+            ]
+        )
+
+        response = client.patch(
+            "/api/v1/trade-setups/btc-long-pending/status",
+            json={"status": "not-a-status", "changed_by": "engine", "notes": "should fail"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(response.json()["detail"].startswith("Invalid status: not-a-status. Valid: "))
+        stored_doc = self.collection.find_one({"setup_id": "btc-long-pending"})
+        self.assertEqual(stored_doc["status"], "pending")
+        self.assertEqual(stored_doc["status_history"], [])
+
+    def test_update_status_appends_status_history_with_current_contract_shape(self) -> None:
+        client = self.make_client(
+            [
+                self.make_doc(
+                    _id="mongo-btc-long",
+                    setup_id="btc-long-pending",
+                    ticker="BTC",
+                    direction="long",
+                    channel_id="alpha-id",
+                    channel_title="Alpha",
+                    published_at="2026-04-12T10:00:00",
+                    confidence=4,
+                    quality_gate_passed=True,
+                    status="pending",
+                )
+            ]
+        )
+
+        fixed_now = "2026-04-15T16:20:00"
+        with patch("trade_setups_router.datetime") as mock_datetime:
+            mock_datetime.utcnow.return_value.isoformat.return_value = fixed_now
+            response = client.patch(
+                "/api/v1/trade-setups/btc-long-pending/status",
+                json={
+                    "status": "triggered",
+                    "changed_by": "engine-runner",
+                    "notes": "trigger fired",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "setup_id": "btc-long-pending",
+                "old_status": "pending",
+                "new_status": "triggered",
+                "updated_at": fixed_now,
+            },
+        )
+
+        stored_doc = self.collection.find_one({"setup_id": "btc-long-pending"})
+        self.assertEqual(stored_doc["status"], "triggered")
+        self.assertEqual(stored_doc["updated_at"], fixed_now)
+        self.assertEqual(
+            stored_doc["status_history"],
+            [
+                {
+                    "timestamp": fixed_now,
+                    "old_status": "pending",
+                    "new_status": "triggered",
+                    "changed_by": "engine-runner",
+                    "notes": "trigger fired",
+                }
+            ],
+        )
+
+        get_response = client.get("/api/v1/trade-setups/btc-long-pending")
+        self.assertEqual(get_response.status_code, 200)
+        self.assertNotIn("_id", get_response.json())
+        self.assertEqual(get_response.json()["status"], "triggered")
+        self.assertEqual(get_response.json()["updated_at"], fixed_now)
+        self.assertEqual(
+            get_response.json()["status_history"],
+            [
+                {
+                    "timestamp": fixed_now,
+                    "old_status": "pending",
+                    "new_status": "triggered",
+                    "changed_by": "engine-runner",
+                    "notes": "trigger fired",
+                }
+            ],
         )
 
 
