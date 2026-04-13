@@ -195,51 +195,58 @@ def store_results(
 
 
 def expire_old_setups(config: dict) -> int:
-    """
-    Mark setups as expired if they are older than expiry_days
+    """Mark setups as expired if they are older than expiry_days
     and still in pending/pending_review state.
     Returns count of expired setups.
+    
+    Uses per-document updates to record accurate old_status in history.
     """
     from datetime import timedelta
-    
+ 
     collection = get_collection(config)
     expiry_days = config["storage"].get("setup_expiry_days", 30)
     now = utc_now()
     cutoff = now - timedelta(days=expiry_days)
 
-    result = collection.update_many(
-        {
-            "status": {"$in": [SetupStatus.PENDING.value, SetupStatus.PENDING_REVIEW.value]},
-            "extracted_at": {"$lt": cutoff},
-        },
-        {
-            "$set": {
-                "status": SetupStatus.EXPIRED.value,
-                "updated_at": now,
-            },
-            "$push": {
-                "status_history": {
-                    "timestamp": now,
-                    "old_status": "pending",
-                    "new_status": "expired",
-                    "changed_by": "pipeline_expiry",
-                    "notes": f"Auto-expired after {expiry_days} days",
-                }
-            }
-        }
-    )
+    # Find stale pending/pending_review setups
+    stale_setups = collection.find({
+        "status": {"$in": [SetupStatus.PENDING.value, SetupStatus.PENDING_REVIEW.value]},
+        "extracted_at": {"$lt": cutoff},
+    })
 
-    count = result.modified_count
+    count = 0
+    for doc in stale_setups:
+        old_status = doc.get("status")
+        history_entry = build_status_history_entry(
+            old_status,
+            SetupStatus.EXPIRED.value,
+            changed_by="pipeline_expiry",
+            notes=f"Auto-expired after {expiry_days} days",
+            timestamp=now,
+        )
+        collection.update_one(
+            {"setup_id": doc["setup_id"]},
+            {
+                "$set": {
+                    "status": SetupStatus.EXPIRED.value,
+                    "updated_at": now,
+                },
+                "$push": {"status_history": history_entry},
+            }
+        )
+        count += 1
+
     if count:
         logger.info(f"Expired {count} old setups")
     return count
 
 
 def skip_out_of_scope_pending_setups(config: dict) -> int:
-    """
-    Mark pending/pending_review setups outside the configured trade scope as skipped.
+    """Mark pending/pending_review setups outside the configured trade scope as skipped.
     This keeps older runs aligned with the current asset focus without touching
     already-triggered lifecycle states.
+    
+    Uses per-document updates to record accurate old_status in history.
     """
     allowed_tickers = sorted(get_allowed_trade_tickers(config))
     if not allowed_tickers:
@@ -247,45 +254,52 @@ def skip_out_of_scope_pending_setups(config: dict) -> int:
 
     collection = get_collection(config)
     now = utc_now()
-    result = collection.update_many(
-        {
-            "status": {"$in": [SetupStatus.PENDING.value, SetupStatus.PENDING_REVIEW.value]},
-            "asset.ticker": {"$nin": allowed_tickers},
-        },
-        {
-            "$set": {
-                "status": SetupStatus.SKIPPED.value,
-                "quality_gate_passed": False,
-                "judge_verdict": "reject",
-                "updated_at": now,
-            },
-            "$push": {
-                "status_history": {
-                    "timestamp": now,
-                    "old_status": "pending_or_pending_review",
-                    "new_status": SetupStatus.SKIPPED.value,
-                    "changed_by": "pipeline_scope_cleanup",
-                    "notes": (
-                        "Skipped because current pipeline scope keeps only "
-                        f"{', '.join(allowed_tickers)} trade setups."
-                    ),
-                }
-            },
-            "$addToSet": {
-                "quality_issues": {
-                    "code": "out_of_scope_asset",
-                    "message": (
-                        "Setup is outside the current trade scope and was skipped "
-                        f"because only {', '.join(allowed_tickers)} trades are retained."
-                    ),
-                }
-            },
-        },
-    )
+    
+    # Find out-of-scope pending/pending_review setups
+    out_of_scope = collection.find({
+        "status": {"$in": [SetupStatus.PENDING.value, SetupStatus.PENDING_REVIEW.value]},
+        "asset.ticker": {"$nin": allowed_tickers},
+    })
 
-    if result.modified_count:
-        logger.info("Skipped %s out-of-scope pending setups", result.modified_count)
-    return result.modified_count
+    count = 0
+    for doc in out_of_scope:
+        old_status = doc.get("status")
+        history_entry = build_status_history_entry(
+            old_status,
+            SetupStatus.SKIPPED.value,
+            changed_by="pipeline_scope_cleanup",
+            notes=(
+                "Skipped because current pipeline scope keeps only "
+                f"{', '.join(allowed_tickers)} trade setups."
+            ),
+            timestamp=now,
+        )
+        collection.update_one(
+            {"setup_id": doc["setup_id"]},
+            {
+                "$set": {
+                    "status": SetupStatus.SKIPPED.value,
+                    "quality_gate_passed": False,
+                    "judge_verdict": "reject",
+                    "updated_at": now,
+                },
+                "$push": {"status_history": history_entry},
+                "$addToSet": {
+                    "quality_issues": {
+                        "code": "out_of_scope_asset",
+                        "message": (
+                            "Setup is outside the current trade scope and was skipped "
+                            f"because only {', '.join(allowed_tickers)} trades are retained."
+                        ),
+                    }
+                },
+            }
+        )
+        count += 1
+
+    if count:
+        logger.info("Skipped %s out-of-scope pending setups", count)
+    return count
 
 
 def get_pending_setups(config: dict, min_confidence: int = 2) -> list[dict]:

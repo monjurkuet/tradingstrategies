@@ -339,8 +339,8 @@ class StorageTests(unittest.TestCase):
 
         stale_review = collection.find_one({"setup_id": "stale-review"})
         self.assertEqual(stale_review["status"], SetupStatus.EXPIRED.value)
-        # Current expiry history records "pending" for both pending states.
-        self.assertEqual(stale_review["status_history"][-1]["old_status"], SetupStatus.PENDING.value)
+        # History now correctly records actual old_status
+        self.assertEqual(stale_review["status_history"][-1]["old_status"], SetupStatus.PENDING_REVIEW.value)
         self.assertEqual(stale_review["status_history"][-1]["new_status"], SetupStatus.EXPIRED.value)
         self.assertEqual(stale_review["status_history"][-1]["changed_by"], "pipeline_expiry")
 
@@ -410,15 +410,16 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(eth_pending["status"], SetupStatus.SKIPPED.value)
         self.assertFalse(eth_pending["quality_gate_passed"])
         self.assertEqual(eth_pending["judge_verdict"], ReviewVerdict.REJECT.value)
-        # Current scope cleanup history uses one combined label for both pending states.
-        self.assertEqual(eth_pending["status_history"][-1]["old_status"], "pending_or_pending_review")
+        # History now correctly records actual old_status
+        self.assertEqual(eth_pending["status_history"][-1]["old_status"], SetupStatus.PENDING.value)
         self.assertEqual(eth_pending["status_history"][-1]["new_status"], SetupStatus.SKIPPED.value)
         self.assertEqual(eth_pending["status_history"][-1]["changed_by"], "pipeline_scope_cleanup")
         self.assertEqual(eth_pending["quality_issues"][-1]["code"], "out_of_scope_asset")
 
         sol_review = collection.find_one({"setup_id": "sol-review"})
         self.assertEqual(sol_review["status"], SetupStatus.SKIPPED.value)
-        self.assertEqual(sol_review["status_history"][-1]["old_status"], "pending_or_pending_review")
+        # History now correctly records pending_review, not fabricated value
+        self.assertEqual(sol_review["status_history"][-1]["old_status"], SetupStatus.PENDING_REVIEW.value)
         self.assertEqual(sol_review["status_history"][-1]["new_status"], SetupStatus.SKIPPED.value)
         self.assertEqual(sol_review["quality_issues"][-1]["code"], "out_of_scope_asset")
 
