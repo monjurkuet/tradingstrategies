@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import unittest
 
-from review_pipeline import _effective_judge_verdict, extract_evidence_excerpt
+from review_contracts import effective_judge_verdict
+from review_pipeline import extract_evidence_excerpt
 from schema import ReviewVerdict, SetupStatus
 from setup_state import SetupStatus as CanonicalSetupStatus
 
@@ -32,7 +33,7 @@ class ReviewPipelineTests(unittest.TestCase):
         self.assertIn("daily close above 95k", excerpt.lower())
 
     def test_effective_judge_verdict_hard_rejects_low_evidence_alignment(self) -> None:
-        verdict = _effective_judge_verdict(
+        verdict = effective_judge_verdict(
             {
                 "verdict": "accept",
                 "overall_score": 0.98,
@@ -50,7 +51,7 @@ class ReviewPipelineTests(unittest.TestCase):
         self.assertEqual(verdict, ReviewVerdict.REJECT)
 
     def test_effective_judge_verdict_hard_rejects_low_actionability_completeness(self) -> None:
-        verdict = _effective_judge_verdict(
+        verdict = effective_judge_verdict(
             {
                 "verdict": "accept",
                 "overall_score": 0.98,
@@ -72,7 +73,7 @@ class ReviewPipelineTests(unittest.TestCase):
         self.assertEqual(verdict, ReviewVerdict.REJECT)
 
     def test_effective_judge_verdict_revises_mid_score_case(self) -> None:
-        verdict = _effective_judge_verdict(
+        verdict = effective_judge_verdict(
             {
                 "verdict": "accept",
                 "overall_score": 0.8,

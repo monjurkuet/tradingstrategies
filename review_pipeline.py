@@ -20,6 +20,14 @@ from prompts import (
 )
 from dedup import consolidate_setups
 from gating import apply_requirement_filters
+from review_contracts import (
+    clamp_score,
+    effective_judge_verdict,
+    make_trace_entry,
+    normalize_verdict,
+    parse_assessments,
+    HARD_REJECT_THRESHOLDS,
+)
 from schema import (
     ExtractionMetrics,
     QualityIssue,
@@ -41,12 +49,6 @@ from validation import apply_structural_validation
 
 logger = logging.getLogger(__name__)
 
-HARD_REJECT_THRESHOLDS = {
-    "evidence_alignment": 0.70,
-    "commentary_vs_setup": 0.60,
-    "trade_structure": 0.60,
-    "price_plausibility": 0.50,
-}
 
 
 def run_review_pipeline(
@@ -179,10 +181,10 @@ def _review_single_setup(
     except LLMResponseError as exc:
         return _mark_review_unavailable(setup, metrics, f"judge parse failure: {exc}")
 
-    setup.review_trace.append(_make_trace_entry("judge", llm_clients["judge"].model, judge_payload))
-    setup.judge_assessments = _parse_assessments(judge_payload.get("assessments"))
-    setup.judge_score = _clamp_score(judge_payload.get("overall_score"))
-    setup.judge_verdict = _effective_judge_verdict(judge_payload, review_config)
+    setup.review_trace.append(make_trace_entry("judge", llm_clients["judge"].model, judge_payload))
+    setup.judge_assessments = parse_assessments(judge_payload.get("assessments"))
+    setup.judge_score = clamp_score(judge_payload.get("overall_score"))
+    setup.judge_verdict = effective_judge_verdict(judge_payload, review_config)
     _extend_quality_issues_from_review(setup, judge_payload)
 
     if setup.judge_verdict == ReviewVerdict.REJECT:
@@ -212,7 +214,7 @@ def _review_single_setup(
         except LLMResponseError as exc:
             return _mark_review_unavailable(current_setup, metrics, f"refiner parse failure: {exc}")
 
-        current_setup.review_trace.append(_make_trace_entry("refiner", llm_clients["refiner"].model, refiner_payload))
+        current_setup.review_trace.append(make_trace_entry("refiner", llm_clients["refiner"].model, refiner_payload))
         if refiner_payload.get("setup") is None:
             return _mark_review_rejected(current_setup, refiner_payload.get("summary", "refiner rejected setup"))
 
@@ -228,7 +230,7 @@ def _review_single_setup(
             int(review_config.get("evidence_window_chars", 1200)),
         )
         revised_setup.review_trace = list(current_setup.review_trace)
-        revised_setup.review_trace.append(_make_trace_entry("refiner_output", llm_clients["refiner"].model, refiner_payload))
+        revised_setup.review_trace.append(make_trace_entry("refiner_output", llm_clients["refiner"].model, refiner_payload))
         _extend_quality_issues_from_review(revised_setup, refiner_payload)
 
         structural_issues = apply_structural_validation(revised_setup, config)
@@ -258,8 +260,8 @@ def _review_single_setup(
         except LLMResponseError as exc:
             return _mark_review_unavailable(revised_setup, metrics, f"arbiter parse failure: {exc}")
 
-    revised_setup.review_trace.append(_make_trace_entry("arbiter", llm_clients["arbiter"].model, arbiter_payload))
-    if _normalize_verdict(arbiter_payload.get("verdict")) == ReviewVerdict.ACCEPT:
+    revised_setup.review_trace.append(make_trace_entry("arbiter", llm_clients["arbiter"].model, arbiter_payload))
+    if normalize_verdict(arbiter_payload.get("verdict")) == ReviewVerdict.ACCEPT:
         revised_setup.quality_gate_passed = True
         revised_setup.judge_verdict = ReviewVerdict.ACCEPT
         _transition_status_on_accept(revised_setup)
@@ -326,7 +328,7 @@ def _run_video_reconciler(
         decided_ids.add(setup_id)
         action = str(decision.get("action", "")).lower()
         setup = by_id[setup_id]
-        setup.review_trace.append(_make_trace_entry("video_reconciler", llm_clients["arbiter"].model, decision))
+        setup.review_trace.append(make_trace_entry("video_reconciler", llm_clients["arbiter"].model, decision))
         if action == "drop":
             metrics.video_reconciler_drop_count += 1
             _drop_after_reconciliation(
@@ -502,34 +504,6 @@ def _setup_payload(setup: TradeSetup) -> dict:
     return payload
 
 
-def _parse_assessments(raw_assessments) -> list[ReviewAssessment]:
-    assessments: list[ReviewAssessment] = []
-    if not isinstance(raw_assessments, list):
-        return assessments
-    for item in raw_assessments:
-        if not isinstance(item, dict):
-            continue
-        assessments.append(ReviewAssessment(
-            criterion=str(item.get("criterion", "")),
-            score=_clamp_score(item.get("score")) or 0.0,
-            rationale=str(item.get("rationale", "")),
-        ))
-    return assessments
-
-
-def _make_trace_entry(stage: str, model: str, payload: dict) -> ReviewTraceEntry:
-    issue_codes = payload.get("issue_codes", [])
-    if not isinstance(issue_codes, list):
-        issue_codes = []
-    return ReviewTraceEntry(
-        stage=stage,
-        model=model,
-        verdict=_normalize_verdict(payload.get("verdict")),
-        overall_score=_clamp_score(payload.get("overall_score")),
-        summary=str(payload.get("summary", "")),
-        issue_codes=[str(code) for code in issue_codes],
-        details={key: value for key, value in payload.items() if key not in {"summary"}},
-    )
 
 
 def _extend_quality_issues_from_review(setup: TradeSetup, payload: dict) -> None:
@@ -544,42 +518,7 @@ def _extend_quality_issues_from_review(setup: TradeSetup, payload: dict) -> None
         ))
 
 
-def _effective_judge_verdict(payload: dict, review_config: dict) -> ReviewVerdict:
-    verdict = _normalize_verdict(payload.get("verdict"))
-    overall_score = _clamp_score(payload.get("overall_score")) or 0.0
-    assessments = _parse_assessments(payload.get("assessments"))
-    assessment_scores = {assessment.criterion: assessment.score for assessment in assessments}
 
-    hard_reject_thresholds = {
-        **HARD_REJECT_THRESHOLDS,
-        "actionability_completeness": float(review_config.get("min_actionability_completeness", 0.75)),
-    }
-    for criterion, threshold in hard_reject_thresholds.items():
-        if assessment_scores.get(criterion, 1.0) < threshold:
-            return ReviewVerdict.REJECT
-
-    if verdict == ReviewVerdict.REJECT or overall_score < float(review_config.get("setup_reject_threshold", 0.65)):
-        return ReviewVerdict.REJECT
-
-    if verdict == ReviewVerdict.ACCEPT and overall_score >= float(review_config.get("setup_accept_threshold", 0.85)):
-        return ReviewVerdict.ACCEPT
-
-    return ReviewVerdict.REVISE
-
-
-def _normalize_verdict(raw_verdict) -> ReviewVerdict:
-    try:
-        return ReviewVerdict(str(raw_verdict).lower())
-    except ValueError:
-        return ReviewVerdict.UNAVAILABLE
-
-
-def _clamp_score(raw_score) -> float | None:
-    try:
-        value = float(raw_score)
-    except (TypeError, ValueError):
-        return None
-    return max(0.0, min(1.0, value))
 
 
 def _normalize_text(value: str) -> str:
