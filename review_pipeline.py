@@ -5,9 +5,7 @@ Multi-LLM review pipeline for extracted trade setups.
 from __future__ import annotations
 
 from datetime import datetime
-from difflib import SequenceMatcher
 import logging
-import re
 from typing import Callable
 
 from asset_scope import get_allowed_trade_tickers
@@ -27,6 +25,10 @@ from review_contracts import (
     normalize_verdict,
     parse_assessments,
     HARD_REJECT_THRESHOLDS,
+)
+from review_evidence import (
+    build_evidence_packet,
+    extract_evidence_excerpt,
 )
 from schema import (
     ExtractionMetrics,
@@ -114,45 +116,6 @@ def run_review_pipeline(
     return reviewed
 
 
-def extract_evidence_excerpt(transcript_text: str, raw_quote: str, window_chars: int = 1200) -> str:
-    """
-    Extract a transcript excerpt around the best match for the quote.
-    """
-    transcript = transcript_text.strip()
-    quote = raw_quote.strip()
-    if not transcript:
-        return ""
-    if not quote:
-        return transcript[:window_chars]
-
-    direct_index = transcript.lower().find(quote.lower())
-    if direct_index != -1:
-        return _window_from_bounds(transcript, direct_index, direct_index + len(quote), window_chars)
-
-    normalized_transcript = _normalize_text(transcript)
-    normalized_quote = _normalize_text(quote)
-    normalized_index = normalized_transcript.find(normalized_quote)
-    if normalized_index != -1:
-        approx_ratio = normalized_index / max(len(normalized_transcript), 1)
-        original_center = int(len(transcript) * approx_ratio)
-        return _window_from_bounds(transcript, original_center, original_center, window_chars)
-
-    window_size = max(len(quote) * 2, min(window_chars, 2000))
-    step = max(len(quote) // 3, 250)
-    best_ratio = 0.0
-    best_bounds = (0, min(window_size, len(transcript)))
-    normalized_quote_compact = _normalize_text(quote)
-
-    for start in range(0, max(len(transcript) - window_size + 1, 1), step):
-        end = min(start + window_size, len(transcript))
-        window = transcript[start:end]
-        ratio = SequenceMatcher(None, _normalize_text(window), normalized_quote_compact).ratio()
-        if ratio > best_ratio:
-            best_ratio = ratio
-            best_bounds = (start, end)
-
-    return _window_from_bounds(transcript, best_bounds[0], best_bounds[1], window_chars)
-
 
 def _review_single_setup(
     setup: TradeSetup,
@@ -165,7 +128,7 @@ def _review_single_setup(
 ) -> TradeSetup:
     review_config = config["review"]
     allowed_trade_tickers = get_allowed_trade_tickers(config)
-    evidence_packet = _build_evidence_packet(setup, source)
+    evidence_packet = build_evidence_packet(setup, source)
     setup_payload = _setup_payload(setup)
 
     metrics.judge_called_count += 1
@@ -470,15 +433,6 @@ def _inherit_review_metadata(original: TradeSetup, revised: TradeSetup) -> None:
     revised.review_trace = list(original.review_trace)
 
 
-def _build_evidence_packet(setup: TradeSetup, source: SourceInfo) -> dict:
-    return {
-        "video_id": source.video_id,
-        "video_title": source.video_title,
-        "channel_title": source.channel_title,
-        "published_at": source.published_at.isoformat() if source.published_at else None,
-        "raw_quote": setup.raw_quote,
-        "evidence_excerpt": setup.evidence_excerpt,
-    }
 
 
 def _setup_payload(setup: TradeSetup) -> dict:
@@ -521,13 +475,5 @@ def _extend_quality_issues_from_review(setup: TradeSetup, payload: dict) -> None
 
 
 
-def _normalize_text(value: str) -> str:
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", value.lower())).strip()
 
 
-def _window_from_bounds(transcript: str, start: int, end: int, window_chars: int) -> str:
-    center = (start + end) // 2
-    half_window = max(window_chars // 2, 1)
-    excerpt_start = max(0, center - half_window)
-    excerpt_end = min(len(transcript), center + half_window)
-    return transcript[excerpt_start:excerpt_end].strip()

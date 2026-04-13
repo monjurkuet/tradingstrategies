@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from review_contracts import effective_judge_verdict
-from review_pipeline import extract_evidence_excerpt
+from review_evidence import extract_evidence_excerpt
 from schema import ReviewVerdict, SetupStatus
 from setup_state import SetupStatus as CanonicalSetupStatus
 
