@@ -11,7 +11,7 @@ from storage import (
     skip_out_of_scope_pending_setups,
     upsert_setup,
 )
-from tests.fakes import FakeCollection
+from tests.fakes import FakeCollection, FakeUpdateResult
 
 
 class StorageTests(unittest.TestCase):
@@ -876,6 +876,124 @@ class BSONDatetimeStorageTests(unittest.TestCase):
 
         stored = collection.find_one({"setup_id": setup.setup_id})
         self.assertIsInstance(stored["updated_at"], datetime)
+
+
+class AtomicUpsertTests(unittest.TestCase):
+    """Test that upsert_setup uses atomic upsert with $setOnInsert for _created_at."""
+
+    def make_setup(
+        self,
+        *,
+        setup_id: str = "setup-btc-long",
+        ticker: str = "BTC",
+        direction: Direction = Direction.LONG,
+        status: SetupStatus = SetupStatus.PENDING,
+        entry_price: float = 50000,
+        target_price: float = 52000,
+        stop_price: float = 49000,
+        confidence: int = 4,
+        quality_gate_passed: bool = True,
+    ) -> TradeSetup:
+        return TradeSetup(
+            setup_id=setup_id,
+            source=SourceInfo(
+                video_id=f"video-{setup_id}",
+                video_title=f"Video for {setup_id}",
+                channel_id="channel-1",
+                channel_title="Channel One",
+                published_at="2026-04-10T10:00:00",
+                video_url=f"https://example.com/watch?v={setup_id}",
+            ),
+            asset=AssetInfo(ticker=ticker),
+            direction=direction,
+            entry=PriceEntry(price=float(entry_price)),
+            targets=[TakeProfit(price=float(target_price), label="TP1")],
+            stop_loss=StopLoss(price=float(stop_price)),
+            status=status,
+            extracted_at="2026-04-10T10:05:00",
+            updated_at="2026-04-10T10:06:00",
+        )
+
+    def test_created_at_only_set_on_insert_not_on_update(self) -> None:
+        """_created_at should only be set on initial insert, not on rerun."""
+        collection = FakeCollection()
+        setup = self.make_setup()
+
+        # First insert
+        upsert_setup(setup, collection)
+        first_stored = collection.find_one({"setup_id": setup.setup_id})
+        first_created_at = first_stored["_created_at"]
+        self.assertIsInstance(first_created_at, datetime)
+
+        # Rerun (update)
+        rerun = self.make_setup()
+        upsert_setup(rerun, collection)
+        second_stored = collection.find_one({"setup_id": setup.setup_id})
+        
+        # _created_at should NOT change on update
+        self.assertEqual(second_stored["_created_at"], first_created_at)
+
+    def test_uses_single_atomic_upsert_not_find_then_insert(self) -> None:
+        """upsert_setup should use a single atomic update_one with upsert=True."""
+        from unittest.mock import MagicMock, call
+
+        collection = MagicMock()
+        collection.find_one.return_value = None  # No existing document
+        collection.update_one.return_value = FakeUpdateResult(
+            modified_count=0, matched_count=0, upserted_count=1, upserted_id="new-id"
+        )
+        collection.find_one_after_upsert = lambda q: None  # For later lookup
+
+        setup = self.make_setup()
+        upsert_setup(setup, collection)
+
+        # Should NOT call find_one first (old pattern)
+        # Should call update_one with upsert=True
+        collection.update_one.assert_called_once()
+        call_args = collection.update_one.call_args
+        self.assertTrue(call_args.kwargs.get("upsert", False))
+
+    def test_engine_owned_status_preserved_on_rerun_with_atomic_upsert(self) -> None:
+        """Engine-owned status should be preserved when rerunning with atomic upsert."""
+        collection = FakeCollection()
+        
+        # First insert with pending status
+        setup = self.make_setup(status=SetupStatus.PENDING)
+        upsert_setup(setup, collection)
+        
+        # Simulate engine transitioning to ACTIVE
+        collection.update_one(
+            {"setup_id": setup.setup_id},
+            {"$set": {"status": SetupStatus.ACTIVE.value}}
+        )
+        
+        # Now rerun with different status
+        rerun = self.make_setup(status=SetupStatus.PENDING_REVIEW)
+        upsert_setup(rerun, collection)
+        
+        stored = collection.find_one({"setup_id": setup.setup_id})
+        # Status should remain ACTIVE (engine-owned)
+        self.assertEqual(stored["status"], SetupStatus.ACTIVE.value)
+
+    def test_updated_at_changes_on_rerun(self) -> None:
+        """updated_at should be refreshed on each rerun."""
+        collection = FakeCollection()
+        setup = self.make_setup()
+
+        upsert_setup(setup, collection)
+        first_stored = collection.find_one({"setup_id": setup.setup_id})
+        first_updated_at = first_stored["updated_at"]
+
+        # Small delay to ensure different timestamp
+        import time
+        time.sleep(0.01)
+
+        rerun = self.make_setup()
+        upsert_setup(rerun, collection)
+        second_stored = collection.find_one({"setup_id": setup.setup_id})
+
+        # updated_at should change on rerun
+        self.assertNotEqual(second_stored["updated_at"], first_updated_at)
 
 
 if __name__ == "__main__":

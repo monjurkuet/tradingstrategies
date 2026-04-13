@@ -10,7 +10,7 @@ from asset_scope import get_allowed_trade_tickers
 from pymongo import MongoClient, ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
-from schema import ExtractionResult, SetupStatus, TradeSetup
+from schema import Direction, ExtractionResult, SetupStatus, TradeSetup
 from setup_state import (
     build_status_history_entry,
     is_engine_owned_status,
@@ -47,52 +47,37 @@ def ensure_indexes(collection: Collection):
 
 def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
     """
-    Upsert a single TradeSetup.
-    - If new: insert with full document.
+    Upsert a single TradeSetup using atomic update_one with upsert=True.
+    - If new: insert with full document using $setOnInsert for insert-only fields.
     - If existing: update non-lifecycle fields, append to history.
     - Never overwrites status if the engine has already acted on it.
-    
-    Returns: "inserted" | "updated" | "skipped"
+
+    Returns: "inserted" | "updated"
     """
     now = utc_now()
     doc = setup.model_dump(mode="json")
 
-    # Check if already exists
-    existing = collection.find_one({"setup_id": setup.setup_id})
-
-    if existing is None:
-        # Fresh insert
-        doc["_created_at"] = now
-        # Ensure datetime fields are stored as native BSON datetime
-        doc["extracted_at"] = now
-        doc["updated_at"] = now
-        collection.insert_one(doc)
-        logger.debug(f"Inserted setup {setup.setup_id} ({setup.asset.ticker} {setup.direction})")
-        return "inserted"
-
-    # Already exists — be careful not to overwrite lifecycle state
-    engine_statuses = {
-        SetupStatus.TRIGGERED.value,
-        SetupStatus.ACTIVE.value,
-        SetupStatus.HIT_TP.value,
-        SetupStatus.HIT_SL.value,
-        SetupStatus.INVALIDATED.value,
-        SetupStatus.EXPIRED.value,
-    }
-
-    current_status = existing.get("status", "")
+    # First, try atomic upsert for new documents
+    # If the document doesn't exist, this will create it atomically
+    # If it exists, we'll need to re-fetch to handle engine-owned status preservation
     
-    # History entry to record this re-extraction
-    history_entry = {
-        "timestamp": now,
-        "old_status": current_status,
-        "new_status": current_status,  # Status unchanged if engine already acted
-        "changed_by": "pipeline_rerun",
-        "notes": "Re-extracted from video",
+    # Build insert-only fields (only applied on new document creation)
+    insert_only_fields = {
+        "_created_at": now,
+        "status_history": [],
+        "status": doc.get("status", SetupStatus.PENDING.value),
+        "source": doc.get("source", {}),
+        "asset": doc.get("asset", {}),
+        "direction": doc.get("direction", Direction.LONG.value),
+        "timeframe": doc.get("timeframe"),
+        "expires_at": doc.get("expires_at"),
+        "setup_id": setup.setup_id,
     }
 
+    # Fields that should always be updated
     update_fields = {
         "updated_at": now,
+        "extracted_at": now,
         "trigger_conditions": doc.get("trigger_conditions", []),
         "validation_conditions": doc.get("validation_conditions", []),
         "invalidation_conditions": doc.get("invalidation_conditions", []),
@@ -112,24 +97,68 @@ def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
         "review_trace": doc.get("review_trace", []),
     }
 
-    # Only update status if engine hasn't touched it yet
-    if not is_engine_owned_status(current_status):
-        update_fields["status"] = doc.get("status", current_status)
+    # Attempt atomic upsert - this handles the insert case atomically
+    result = collection.update_one(
+        {"setup_id": setup.setup_id},
+        {
+            "$setOnInsert": insert_only_fields,
+            "$set": update_fields,
+        },
+        upsert=True,
+    )
+
+    # Check if this was an insert (upserted_count > 0) or update (matched_count > 0)
+    if result.upserted_count > 0 or result.upserted_id is not None:
+        # New document was inserted atomically
+        logger.debug(f"Inserted setup {setup.setup_id} ({setup.asset.ticker} {setup.direction})")
+        return "inserted"
+
+    # Document existed - we need to handle engine-owned status preservation
+    # The atomic upsert above already updated the non-status fields,
+    # but we need to check and potentially update status + add history
+    
+    # Fetch current state to check status
+    existing = collection.find_one({"setup_id": setup.setup_id})
+    if existing is None:
+        # Shouldn't happen, but handle gracefully
+        return "updated"
+    
+    current_status = existing.get("status", "")
+    
+    # Build history entry for this re-extraction
+    if is_engine_owned_status(current_status):
+        # Status unchanged - record that we re-extracted but didn't change status
+        history_entry = {
+            "timestamp": now,
+            "old_status": current_status,
+            "new_status": current_status,
+            "changed_by": "pipeline_rerun",
+            "notes": "Re-extracted from video",
+        }
+        # Don't update status - engine owns it
+    else:
+        # Can update status - use the helper
+        new_status = doc.get("status", current_status)
         history_entry = build_status_history_entry(
             current_status,
-            update_fields["status"],
+            new_status,
             changed_by="pipeline_rerun",
             notes="Re-extracted from video",
             timestamp=now,
         )
+        # Update status if it changed
+        if new_status != current_status:
+            collection.update_one(
+                {"setup_id": setup.setup_id},
+                {"$set": {"status": new_status}},
+            )
 
+    # Push history entry
     collection.update_one(
         {"setup_id": setup.setup_id},
-        {
-            "$set": update_fields,
-            "$push": {"status_history": history_entry},
-        }
+        {"$push": {"status_history": history_entry}},
     )
+    
     logger.debug(f"Updated setup {setup.setup_id} ({setup.asset.ticker})")
     return "updated"
 
@@ -140,12 +169,12 @@ def store_results(
 ) -> dict:
     """
     Store all extraction results.
-    Returns summary counts: inserted, updated, skipped, errors.
+    Returns summary counts: inserted, updated, errors.
     """
     collection = get_collection(config)
     ensure_indexes(collection)
 
-    counts = {"inserted": 0, "updated": 0, "skipped": 0, "errors": 0}
+    counts = {"inserted": 0, "updated": 0, "errors": 0}
 
     for result in results:
         for setup in result.setups:
@@ -160,7 +189,6 @@ def store_results(
         f"Storage complete — "
         f"inserted: {counts['inserted']}, "
         f"updated: {counts['updated']}, "
-        f"skipped: {counts['skipped']}, "
         f"errors: {counts['errors']}"
     )
     return counts

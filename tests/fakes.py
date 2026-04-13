@@ -17,6 +17,8 @@ class FakeInsertOneResult:
 class FakeUpdateResult:
     modified_count: int
     upserted_id: Any = None
+    matched_count: int = 0
+    upserted_count: int = 0
 
 
 class FakeCursor:
@@ -61,20 +63,31 @@ class FakeCollection:
         inserted_id = stored.get("_id", stored.get("setup_id", len(self._documents)))
         return FakeInsertOneResult(inserted_id=inserted_id)
 
-    def update_one(self, query: dict[str, Any], update: dict[str, Any]) -> FakeUpdateResult:
+    def update_one(self, query: dict[str, Any], update: dict[str, Any], upsert: bool = False) -> FakeUpdateResult:
         for document in self._documents:
             if _matches_query(document, query):
-                _apply_update(document, update)
-                return FakeUpdateResult(modified_count=1)
-        return FakeUpdateResult(modified_count=0)
+                _apply_update(document, update, is_upsert=False)
+                return FakeUpdateResult(modified_count=1, matched_count=1, upserted_count=0)
+
+        # No matching document found
+        if upsert:
+            # Create a new document from the query + update operations
+            new_doc = deepcopy(query)
+            _apply_update(new_doc, update, is_upsert=True)
+            if "_id" not in new_doc:
+                new_doc["_id"] = new_doc.get("setup_id", len(self._documents))
+            self._documents.append(new_doc)
+            return FakeUpdateResult(modified_count=0, matched_count=0, upserted_count=1, upserted_id=new_doc["_id"])
+
+        return FakeUpdateResult(modified_count=0, matched_count=0, upserted_count=0)
 
     def update_many(self, query: dict[str, Any], update: dict[str, Any]) -> FakeUpdateResult:
         modified_count = 0
         for document in self._documents:
             if _matches_query(document, query):
-                _apply_update(document, update)
+                _apply_update(document, update, is_upsert=False)
                 modified_count += 1
-        return FakeUpdateResult(modified_count=modified_count)
+        return FakeUpdateResult(modified_count=modified_count, matched_count=modified_count, upserted_count=0)
 
     def find(self, query: dict[str, Any]) -> FakeCursor:
         return FakeCursor(document for document in self._documents if _matches_query(document, query))
@@ -154,11 +167,18 @@ def _matches_operator_query(actual: Any, operators: dict[str, Any]) -> bool:
     return True
 
 
-def _apply_update(document: dict[str, Any], update: dict[str, Any]) -> None:
+def _apply_update(document: dict[str, Any], update: dict[str, Any], is_upsert: bool = False) -> None:
     for operator, fields in update.items():
         if operator == "$set":
             for field, value in fields.items():
                 _set_value(document, field, value)
+            continue
+
+        if operator == "$setOnInsert":
+            # Only apply $setOnInsert if this is a new document (upsert)
+            if is_upsert:
+                for field, value in fields.items():
+                    _set_value(document, field, value)
             continue
 
         if operator == "$push":
