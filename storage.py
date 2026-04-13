@@ -7,6 +7,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Optional
 
+from asset_scope import get_allowed_trade_tickers
 from pymongo import MongoClient, ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
@@ -33,6 +34,8 @@ def ensure_indexes(collection: Collection):
         collection.create_index([("entry.price", ASCENDING)])
         collection.create_index([("expires_at", ASCENDING)])
         collection.create_index([("confidence", DESCENDING)])
+        collection.create_index([("quality_gate_passed", ASCENDING)])
+        collection.create_index([("judge_verdict", ASCENDING)])
         logger.info("MongoDB indexes ensured")
     except Exception as e:
         logger.warning(f"Index creation warning: {e}")
@@ -92,6 +95,14 @@ def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
         "raw_quote": doc.get("raw_quote", ""),
         "confidence": doc.get("confidence", 3),
         "analyst_notes": doc.get("analyst_notes", ""),
+        "quality_issues": doc.get("quality_issues", []),
+        "extraction_context": doc.get("extraction_context", {}),
+        "quality_gate_passed": doc.get("quality_gate_passed", False),
+        "judge_verdict": doc.get("judge_verdict"),
+        "judge_score": doc.get("judge_score"),
+        "judge_assessments": doc.get("judge_assessments", []),
+        "evidence_excerpt": doc.get("evidence_excerpt", ""),
+        "review_trace": doc.get("review_trace", []),
     }
 
     # Only update status if engine hasn't touched it yet
@@ -180,6 +191,59 @@ def expire_old_setups(config: dict) -> int:
     return count
 
 
+def skip_out_of_scope_pending_setups(config: dict) -> int:
+    """
+    Mark pending/pending_review setups outside the configured trade scope as skipped.
+    This keeps older runs aligned with the current asset focus without touching
+    already-triggered lifecycle states.
+    """
+    allowed_tickers = sorted(get_allowed_trade_tickers(config))
+    if not allowed_tickers:
+        return 0
+
+    collection = get_collection(config)
+    now = datetime.utcnow().isoformat()
+    result = collection.update_many(
+        {
+            "status": {"$in": [SetupStatus.PENDING.value, SetupStatus.PENDING_REVIEW.value]},
+            "asset.ticker": {"$nin": allowed_tickers},
+        },
+        {
+            "$set": {
+                "status": SetupStatus.SKIPPED.value,
+                "quality_gate_passed": False,
+                "judge_verdict": "reject",
+                "updated_at": now,
+            },
+            "$push": {
+                "status_history": {
+                    "timestamp": now,
+                    "old_status": "pending_or_pending_review",
+                    "new_status": SetupStatus.SKIPPED.value,
+                    "changed_by": "pipeline_scope_cleanup",
+                    "notes": (
+                        "Skipped because current pipeline scope keeps only "
+                        f"{', '.join(allowed_tickers)} trade setups."
+                    ),
+                }
+            },
+            "$addToSet": {
+                "quality_issues": {
+                    "code": "out_of_scope_asset",
+                    "message": (
+                        "Setup is outside the current trade scope and was skipped "
+                        f"because only {', '.join(allowed_tickers)} trades are retained."
+                    ),
+                }
+            },
+        },
+    )
+
+    if result.modified_count:
+        logger.info("Skipped %s out-of-scope pending setups", result.modified_count)
+    return result.modified_count
+
+
 def get_pending_setups(config: dict, min_confidence: int = 2) -> list[dict]:
     """
     Query for all pending setups ready for the trading engine.
@@ -189,6 +253,7 @@ def get_pending_setups(config: dict, min_confidence: int = 2) -> list[dict]:
     docs = collection.find({
         "status": SetupStatus.PENDING.value,
         "confidence": {"$gte": min_confidence},
+        "quality_gate_passed": True,
     }).sort("source.published_at", DESCENDING)
 
     return [

@@ -49,8 +49,8 @@ def validate_config(config: dict[str, Any]) -> None:
     required_values = [
         ("api.youtube_base_url", _nested_get(config, "api", "youtube_base_url")),
         ("YT_PIPELINE_API_KEY or YT_PIPELINE_API", _nested_get(config, "api", "api_key")),
-        ("llm.base_url", _nested_get(config, "llm", "base_url")),
-        ("llm.model", _nested_get(config, "llm", "model")),
+        ("llm.extractor.base_url", _nested_get(config, "llm", "extractor", "base_url")),
+        ("llm.extractor.model", _nested_get(config, "llm", "extractor", "model")),
         ("storage.mongodb_url", _nested_get(config, "storage", "mongodb_url")),
         ("storage.database", _nested_get(config, "storage", "database")),
         ("storage.collection", _nested_get(config, "storage", "collection")),
@@ -70,6 +70,15 @@ def validate_config(config: dict[str, Any]) -> None:
 
 def get_redacted_config(config: dict[str, Any]) -> dict[str, Any]:
     channels = config.get("channels") if isinstance(config.get("channels"), list) else []
+    llm = config.get("llm") if isinstance(config.get("llm"), dict) else {}
+
+    def redacted_role(role_name: str) -> dict[str, Any]:
+        role = llm.get(role_name) if isinstance(llm.get(role_name), dict) else {}
+        return {
+            "base_url": role.get("base_url"),
+            "model": role.get("model"),
+            "api_key": _secret_status(role.get("api_key")),
+        }
 
     return {
         "api": {
@@ -77,9 +86,10 @@ def get_redacted_config(config: dict[str, Any]) -> dict[str, Any]:
             "api_key": _secret_status(_nested_get(config, "api", "api_key")),
         },
         "llm": {
-            "base_url": _nested_get(config, "llm", "base_url"),
-            "model": _nested_get(config, "llm", "model"),
-            "api_key": _secret_status(_nested_get(config, "llm", "api_key")),
+            "extractor": redacted_role("extractor"),
+            "judge": redacted_role("judge"),
+            "refiner": redacted_role("refiner"),
+            "arbiter": redacted_role("arbiter"),
         },
         "storage": {
             "mongodb_url": _secret_status(_nested_get(config, "storage", "mongodb_url")),
@@ -146,13 +156,93 @@ def _apply_env_overrides(config: dict[str, Any], env: dict[str, str]) -> None:
         if value:
             section[field_name] = value
 
+    role_prefixes = {
+        "extractor": "LLM_EXTRACTOR",
+        "judge": "LLM_JUDGE",
+        "refiner": "LLM_REFINER",
+        "arbiter": "LLM_ARBITER",
+    }
+    for role_name, env_prefix in role_prefixes.items():
+        role_config = _ensure_section(llm, role_name)
+        role_overrides = (
+            (f"{env_prefix}_BASE_URL", "base_url"),
+            (f"{env_prefix}_MODEL", "model"),
+            (f"{env_prefix}_API_KEY", "api_key"),
+        )
+        for env_name, field_name in role_overrides:
+            value = _first_non_empty(env, env_name)
+            if value:
+                role_config[field_name] = value
+
 
 def _normalize_config(config: dict[str, Any]) -> None:
     api = _ensure_section(config, "api")
     llm = _ensure_section(config, "llm")
 
     api["youtube_base_url"] = normalize_youtube_base_url(api.get("youtube_base_url"))
-    llm["base_url"] = normalize_llm_base_url(llm.get("base_url"))
+    _normalize_llm_roles(llm)
+    _normalize_review_config(config)
+    _normalize_focus_config(config)
+
+
+def _normalize_llm_roles(llm: dict[str, Any]) -> None:
+    role_names = ("extractor", "judge", "refiner", "arbiter")
+    shared_fields = {
+        key: value
+        for key, value in llm.items()
+        if key not in role_names and not isinstance(value, dict)
+    }
+
+    extractor = llm.get("extractor")
+    if not isinstance(extractor, dict):
+        extractor = copy.deepcopy(shared_fields)
+    else:
+        extractor = {**shared_fields, **extractor}
+
+    extractor["base_url"] = normalize_llm_base_url(extractor.get("base_url"))
+    llm["extractor"] = extractor
+
+    for role_name in ("judge", "refiner", "arbiter"):
+        role = llm.get(role_name)
+        if not isinstance(role, dict):
+            role = copy.deepcopy(extractor)
+        else:
+            role = {**extractor, **role}
+        role["base_url"] = normalize_llm_base_url(role.get("base_url"))
+        llm[role_name] = role
+
+    # Preserve legacy top-level values for older code paths and debugging output.
+    llm["base_url"] = extractor.get("base_url", "")
+    llm["model"] = extractor.get("model", "")
+    llm["api_key"] = extractor.get("api_key")
+
+
+def _normalize_review_config(config: dict[str, Any]) -> None:
+    review = _ensure_section(config, "review")
+    defaults = {
+        "enabled": True,
+        "judge_required_for_actionable": True,
+        "max_refine_rounds": 1,
+        "evidence_window_chars": 1200,
+        "setup_accept_threshold": 0.85,
+        "setup_reject_threshold": 0.65,
+        "min_actionability_completeness": 0.75,
+        "fail_mode": "non_actionable_on_review_failure",
+        "video_reconciler_enabled": True,
+    }
+    for key, value in defaults.items():
+        review.setdefault(key, value)
+
+
+def _normalize_focus_config(config: dict[str, Any]) -> None:
+    focus = _ensure_section(config, "focus")
+    focus.setdefault("trade_tickers", ["BTC"])
+    focus.setdefault(
+        "ticker_aliases",
+        {
+            "BTC": ["BTC", "XBT", "BTCUSD", "XBTUSD", "BTCUSDT", "BITCOIN", "WBTC"],
+        },
+    )
 
 
 def _ensure_section(config: dict[str, Any], section_name: str) -> dict[str, Any]:

@@ -6,9 +6,8 @@ Every extracted setup is validated against these before storage.
 from __future__ import annotations
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Any, Optional
 import hashlib
-import json
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -104,6 +103,62 @@ class StatusHistoryEntry(BaseModel):
     notes: Optional[str] = None
 
 
+class QualityIssue(BaseModel):
+    code: str
+    message: str
+
+
+class ReviewVerdict(str, Enum):
+    ACCEPT = "accept"
+    REVISE = "revise"
+    REJECT = "reject"
+    UNAVAILABLE = "unavailable"
+
+
+class ReviewAssessment(BaseModel):
+    criterion: str
+    score: float = Field(default=0.0, ge=0.0, le=1.0)
+    rationale: str = ""
+
+
+class ReviewTraceEntry(BaseModel):
+    stage: str
+    model: str = ""
+    verdict: ReviewVerdict = ReviewVerdict.UNAVAILABLE
+    overall_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    summary: str = ""
+    issue_codes: list[str] = Field(default_factory=list)
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class ExtractionContext(BaseModel):
+    extraction_path: str = ""
+    raw_setup_count: int = 0
+    setup_count_after_cap: int = 0
+    cap_triggered: bool = False
+    merge_attempted: bool = False
+
+
+class ExtractionMetrics(BaseModel):
+    extraction_path: str = ""
+    raw_setup_count: int = 0
+    setup_count_after_cap: int = 0
+    final_setup_count: int = 0
+    actionable_setup_count: int = 0
+    skipped_setup_count: int = 0
+    deduplicated_setup_count: int = 0
+    validation_issue_count: int = 0
+    cap_triggered: bool = False
+    merge_attempted: bool = False
+    judge_called_count: int = 0
+    judge_reject_count: int = 0
+    judge_revise_count: int = 0
+    refine_called_count: int = 0
+    arbiter_called_count: int = 0
+    video_reconciler_drop_count: int = 0
+    review_failure_count: int = 0
+
+
 class TradeSetup(BaseModel):
     """
     Canonical trade setup model.
@@ -133,6 +188,14 @@ class TradeSetup(BaseModel):
     # Quality signals
     confidence: int = Field(default=3, ge=1, le=5)
     # 1 = very vague, 2 = incomplete, 3 = reasonable, 4 = clear, 5 = explicit with all fields
+    quality_issues: list[QualityIssue] = Field(default_factory=list)
+    extraction_context: ExtractionContext = Field(default_factory=ExtractionContext)
+    quality_gate_passed: bool = False
+    judge_verdict: ReviewVerdict = ReviewVerdict.UNAVAILABLE
+    judge_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    judge_assessments: list[ReviewAssessment] = Field(default_factory=list)
+    evidence_excerpt: str = ""
+    review_trace: list[ReviewTraceEntry] = Field(default_factory=list)
 
     # Lifecycle
     status: SetupStatus = SetupStatus.PENDING_REVIEW
@@ -161,7 +224,12 @@ class TradeSetup(BaseModel):
     def clamp_confidence(cls, v):
         return max(1, min(5, v))
 
-    def is_actionable(self, min_confidence: int = 2) -> bool:
+    def is_actionable(
+        self,
+        min_confidence: int = 2,
+        require_entry: bool = True,
+        require_condition: bool = True,
+    ) -> bool:
         """Returns True if this setup has enough info to be useful."""
         has_entry = self.entry.price is not None or (
             self.entry.zone_low is not None and self.entry.zone_high is not None
@@ -170,10 +238,19 @@ class TradeSetup(BaseModel):
             len(self.trigger_conditions) > 0 or
             len(self.invalidation_conditions) > 0
         )
+        blocked_statuses = {
+            SetupStatus.SKIPPED,
+            SetupStatus.INVALIDATED,
+            SetupStatus.EXPIRED,
+            SetupStatus.HIT_TP,
+            SetupStatus.HIT_SL,
+        }
         return (
+            self.status not in blocked_statuses and
             self.direction != Direction.WATCH and
-            has_entry and
-            has_condition and
+            (has_entry or not require_entry) and
+            (has_condition or not require_condition) and
+            self.quality_gate_passed and
             self.confidence >= min_confidence
         )
 
@@ -190,6 +267,7 @@ class TradeSetup(BaseModel):
             "trigger_conditions": self.trigger_conditions,
             "validation_conditions": self.validation_conditions,
             "invalidation_conditions": self.invalidation_conditions,
+            "quality_gate_passed": self.quality_gate_passed,
             "status": self.status.value,
             "expires_at": self.expires_at.isoformat() if self.expires_at else None,
             "source_video": self.source.video_url,
@@ -207,3 +285,4 @@ class ExtractionResult(BaseModel):
     processed_at: datetime = Field(default_factory=datetime.utcnow)
     transcript_length_chars: int = 0
     chunks_processed: int = 1
+    metrics: ExtractionMetrics = Field(default_factory=ExtractionMetrics)

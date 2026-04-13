@@ -4,8 +4,8 @@ import unittest
 import httpx
 from unittest.mock import Mock, patch
 
-from analyze_transcript import LLMClient
 from fetch_videos import YouTubeAPIClient
+from llm_utils import LLMClient
 
 
 class ClientTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(kwargs["headers"]["X-API-Key"], "yt-secret")
         self.assertEqual(kwargs["json"], {"source": "https://youtube.com/watch?v=abc123"})
 
-    @patch("analyze_transcript.httpx.Client")
+    @patch("llm_utils.httpx.Client")
     def test_llm_client_sends_optional_bearer_auth(self, client_cls: Mock) -> None:
         response = Mock()
         response.raise_for_status.return_value = None
@@ -55,7 +55,7 @@ class ClientTests(unittest.TestCase):
         _, kwargs = client.post.call_args
         self.assertEqual(kwargs["headers"]["Authorization"], "Bearer llm-secret")
 
-    @patch("analyze_transcript.httpx.Client")
+    @patch("llm_utils.httpx.Client")
     def test_llm_client_omits_auth_when_no_key(self, client_cls: Mock) -> None:
         response = Mock()
         response.raise_for_status.return_value = None
@@ -69,8 +69,8 @@ class ClientTests(unittest.TestCase):
         _, kwargs = client.post.call_args
         self.assertNotIn("Authorization", kwargs["headers"])
 
-    @patch("analyze_transcript.time.sleep", return_value=None)
-    @patch("analyze_transcript.httpx.Client")
+    @patch("llm_utils.time.sleep", return_value=None)
+    @patch("llm_utils.httpx.Client")
     def test_llm_client_retries_timeout(self, client_cls: Mock, _sleep: Mock) -> None:
         response = Mock()
         response.raise_for_status.return_value = None

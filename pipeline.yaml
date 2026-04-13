@@ -3,21 +3,80 @@ api:
   timeout_seconds: 30
 
 llm:
-  base_url: "https://llm.datasolved.org"
-  model: "gemini-2.5-flash-lite"
   max_tokens: 4096
   temperature: 0.1        # Low temperature = more deterministic extraction
   request_timeout: 120
+  extractor:
+    base_url: "https://llm.datasolved.org"
+    model: "gemini-2.5-flash-lite"
+  judge:
+    base_url: "https://llm.datasolved.org"
+    model: "gemini-3.1-flash-lite-preview"   # Override with a stronger/separate judge model when available
+    temperature: 0.0
+    max_tokens: 2048
+  refiner:
+    base_url: "https://llm.datasolved.org"
+    model: "gemini-3-flash-preview"   # Override with a stronger/separate refiner model when available
+    temperature: 0.0
+    max_tokens: 4096
+  arbiter:
+    base_url: "https://llm.datasolved.org"
+    model: "gemini-3-flash-preview"   # Override with a separate arbiter model when available
+    temperature: 0.0
+    max_tokens: 2048
 
 extraction:
   strategy: "single_call_first"  # Prefer one request, fall back to chunking if needed
   single_call_max_chars: 500000  # Conservative cap for single-call Gemini requests
-  chunk_size_chars: 12000  # Fallback chunk size sent to the LLM when chunking is needed
+  chunk_size_chars: 500000  # Fallback chunk size sent to the LLM when chunking is needed
   chunk_overlap_chars: 500 # Overlap between chunks to avoid missing setups
   min_confidence: 2        # 1-5, skip setups below this threshold
   require_entry: true      # Discard setups with no entry price or zone
   require_condition: true  # Discard setups with no trigger or invalidation
   max_setups_per_video: 20 # Sanity cap — more than this usually means hallucination
+  pathological_max_setups_per_video: 100 # Only cap before review if the extractor returns something absurd
+
+focus:
+  trade_tickers: ["BTC"]   # Only Bitcoin trade setups should survive as standalone trades
+  ticker_aliases:
+    BTC: ["BTC", "XBT", "BTCUSD", "XBTUSD", "BTCUSDT", "BITCOIN", "WBTC"]
+
+quality:
+  max_zone_width_pct: 0.35          # Reject zones that are implausibly wide for one setup
+  max_level_ratio: 8.0              # Reject setups that mix obviously different price scales
+  dedup_entry_tolerance_pct: 0.01   # Collapse repeated mentions of the same level within 1%
+  dedup_condition_token_overlap: 0.6
+  require_known_asset: true
+  asset_price_bounds:
+    BTC:
+      min: 1000
+      max: 1500000
+    ETH:
+      min: 10
+      max: 100000
+    XRP:
+      min: 0.01
+      max: 100
+    SPY:
+      min: 10
+      max: 2000
+    QQQ:
+      min: 10
+      max: 2000
+    GLD:
+      min: 10
+      max: 10000
+
+review:
+  enabled: true
+  judge_required_for_actionable: true
+  max_refine_rounds: 1
+  evidence_window_chars: 1200
+  setup_accept_threshold: 0.85
+  setup_reject_threshold: 0.65
+  min_actionability_completeness: 0.75
+  fail_mode: "non_actionable_on_review_failure"
+  video_reconciler_enabled: true
 
 channels:
   - channel_id: "UCnwxzpFzZNtLH8NgTeAROFA"
@@ -28,7 +87,7 @@ channels:
     title: "Chart Champions"
 
 fetch:
-  videos_per_channel: 10
+  videos_per_channel: 5
 
 storage:
   database: "trading-signals"

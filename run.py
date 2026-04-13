@@ -26,7 +26,7 @@ from pathlib import Path
 from analyze_transcript import analyze_all_videos
 from config import ConfigError, format_redacted_config, load_config
 from fetch_videos import fetch_all_channels, fetch_videos_with_transcripts
-from storage import expire_old_setups, get_stats, store_results
+from storage import expire_old_setups, get_stats, skip_out_of_scope_pending_setups, store_results
 
 
 def setup_logging(level: str = "INFO"):
@@ -59,11 +59,14 @@ def export_to_json(results, output_path: str):
 
 
 def run_pipeline(args, config: dict):
+    extractor_config = config["llm"]["extractor"]
+    judge_config = config["llm"]["judge"]
     print("\n" + "="*60)
     print("  TRADE SETUP EXTRACTION PIPELINE")
     print("="*60)
     print(f"  API:   {config['api']['youtube_base_url']}")
-    print(f"  LLM:   {config['llm']['base_url']} ({config['llm']['model']})")
+    print(f"  Extractor: {extractor_config['base_url']} ({extractor_config['model']})")
+    print(f"  Judge:     {judge_config['base_url']} ({judge_config['model']})")
     print(f"  Limit: {config['fetch']['videos_per_channel']} videos per channel")
     print("="*60 + "\n")
 
@@ -104,12 +107,12 @@ def run_pipeline(args, config: dict):
     results = analyze_all_videos(videos, config)
 
     total_setups = sum(len(r.setups) for r in results)
-    actionable = sum(sum(1 for s in r.setups if s.is_actionable()) for r in results)
+    actionable = sum(r.metrics.actionable_setup_count for r in results)
     print(f"  → {total_setups} setups extracted, {actionable} actionable\n")
 
     if args.dry_run:
         print("[ DRY RUN ] Skipping storage and expiry.\n")
-        _print_summary(results)
+        _print_summary(results, config)
         if args.export:
             export_to_json(results, config["output"]["export_path"])
         return
@@ -119,13 +122,17 @@ def run_pipeline(args, config: dict):
     counts = store_results(results, config)
     print(f"  → inserted: {counts['inserted']}, updated: {counts['updated']}, errors: {counts['errors']}\n")
 
+    print("[ Phase 3.5 ] Enforcing trade scope...")
+    scope_skipped = skip_out_of_scope_pending_setups(config)
+    print(f"  → {scope_skipped} out-of-scope pending setups skipped\n")
+
     # ── Phase 4: Expire old setups ────────────────────────────────────────────
     print("[ Phase 4 ] Expiring stale setups...")
     expired = expire_old_setups(config)
     print(f"  → {expired} setups expired\n")
 
     # ── Summary ───────────────────────────────────────────────────────────────
-    _print_summary(results)
+    _print_summary(results, config)
 
     stats = get_stats(config)
     print(f"\nDatabase totals:")
@@ -139,15 +146,46 @@ def run_pipeline(args, config: dict):
     print("\n Pipeline complete.\n")
 
 
-def _print_summary(results):
+def _print_summary(results, config: dict):
     print("\n── Extraction Summary ──────────────────────────────────")
+    min_confidence = config["extraction"].get("min_confidence", 2)
+    require_entry = config["extraction"].get("require_entry", True)
+    require_condition = config["extraction"].get("require_condition", True)
+
     for result in results:
         if not result.setups:
             print(f"  [{result.channel_title}] {result.video_id}: no setups found")
             continue
-        actionable = [s for s in result.setups if s.is_actionable()]
+        actionable = [
+            s for s in result.setups
+            if s.is_actionable(
+                min_confidence=min_confidence,
+                require_entry=require_entry,
+                require_condition=require_condition,
+            )
+        ]
         print(f"  [{result.channel_title}] {result.video_title[:45]}")
-        print(f"    → {len(result.setups)} setups, {len(actionable)} actionable")
+        print(
+            f"    → {len(result.setups)} setups, {len(actionable)} actionable, "
+            f"{result.metrics.skipped_setup_count} skipped"
+        )
+        print(
+            f"    path={result.metrics.extraction_path or 'unknown'} | "
+            f"raw={result.metrics.raw_setup_count} | "
+            f"deduped={result.metrics.deduplicated_setup_count} | "
+            f"cap={'yes' if result.metrics.cap_triggered else 'no'}"
+        )
+        if config.get("review", {}).get("enabled", True):
+            print(
+                "    "
+                f"review: judge={result.metrics.judge_called_count}, "
+                f"reject={result.metrics.judge_reject_count}, "
+                f"revise={result.metrics.judge_revise_count}, "
+                f"refine={result.metrics.refine_called_count}, "
+                f"arbiter={result.metrics.arbiter_called_count}, "
+                f"reconciler_drop={result.metrics.video_reconciler_drop_count}, "
+                f"failures={result.metrics.review_failure_count}"
+            )
         for setup in actionable[:5]:  # Show top 5 per video
             entry_str = (
                 f"@ ${setup.entry.price:,.0f}" if setup.entry.price

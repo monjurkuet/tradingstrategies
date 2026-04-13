@@ -29,6 +29,11 @@ BASE_CONFIG = textwrap.dedent(
       require_entry: true
       require_condition: true
       max_setups_per_video: 20
+    quality:
+      max_zone_width_pct: 0.35
+      max_level_ratio: 8.0
+      dedup_entry_tolerance_pct: 0.01
+      dedup_condition_token_overlap: 0.6
     channels:
       - channel_id: "abc123"
         handle: "Demo"
@@ -44,6 +49,8 @@ BASE_CONFIG = textwrap.dedent(
       export_json: true
       export_path: "./output/trade_setups.json"
       log_level: "INFO"
+    review:
+      enabled: true
     """
 )
 
@@ -70,6 +77,8 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(config["storage"]["database"], "shell_db")
         self.assertEqual(config["llm"]["model"], "shell-model")
         self.assertEqual(config["llm"]["api_key"], "file-openai-key")
+        self.assertEqual(config["llm"]["extractor"]["model"], "shell-model")
+        self.assertEqual(config["llm"]["judge"]["model"], "shell-model")
         self.assertEqual(config["api"]["youtube_base_url"], "https://youtube.example")
         self.assertEqual(config["llm"]["base_url"], "https://llm.example")
 
@@ -95,6 +104,31 @@ class ConfigTests(unittest.TestCase):
 
         self.assertEqual(config["api"]["api_key"], "preferred-key")
 
+    def test_role_specific_llm_env_overrides_take_precedence(self) -> None:
+        tempdir = self._write_files(
+            "YT_PIPELINE_API=yt-file-key\n"
+            "OPENAI_API_KEY=shared-openai-key\n"
+        )
+
+        with patch.dict(
+            os.environ,
+            {
+                "LLM_JUDGE_BASE_URL": "https://judge.example/v1",
+                "LLM_JUDGE_MODEL": "judge-model",
+                "LLM_JUDGE_API_KEY": "judge-secret",
+                "LLM_REFINER_MODEL": "refiner-model",
+            },
+            clear=False,
+        ):
+            config = load_config(tempdir / "pipeline.yaml")
+
+        self.assertEqual(config["llm"]["extractor"]["api_key"], "shared-openai-key")
+        self.assertEqual(config["llm"]["judge"]["base_url"], "https://judge.example")
+        self.assertEqual(config["llm"]["judge"]["model"], "judge-model")
+        self.assertEqual(config["llm"]["judge"]["api_key"], "judge-secret")
+        self.assertEqual(config["llm"]["refiner"]["model"], "refiner-model")
+        self.assertEqual(config["llm"]["arbiter"]["model"], "yaml-model")
+
     def test_redacted_config_never_prints_secret_values(self) -> None:
         tempdir = self._write_files(
             "YT_PIPELINE_API_KEY=top-secret-youtube\n"
@@ -106,6 +140,7 @@ class ConfigTests(unittest.TestCase):
         rendered = format_redacted_config(config)
 
         self.assertIn("<set>", rendered)
+        self.assertIn("\"extractor\"", rendered)
         self.assertNotIn("top-secret-youtube", rendered)
         self.assertNotIn("top-secret-openai", rendered)
         self.assertNotIn("mongodb+srv://user:password@example.mongodb.net/", rendered)

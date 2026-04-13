@@ -46,6 +46,7 @@ def list_setups(
     ticker: Optional[str] = Query(None, description="Filter by asset ticker (e.g. BTC)"),
     direction: Optional[str] = Query(None, description="long | short | watch"),
     channel: Optional[str] = Query(None, description="Filter by channel_id"),
+    quality_gate_passed: Optional[bool] = Query(None, description="Filter by review quality gate result"),
     min_confidence: int = Query(2, ge=1, le=5),
     limit: int = Query(50, le=200),
     skip: int = Query(0, ge=0),
@@ -66,6 +67,8 @@ def list_setups(
         query["direction"] = direction.lower()
     if channel:
         query["source.channel_id"] = channel
+    if quality_gate_passed is not None:
+        query["quality_gate_passed"] = quality_gate_passed
 
     cursor = (
         collection.find(query)
@@ -93,6 +96,9 @@ def get_stats():
     by_status = list(collection.aggregate([
         {"$group": {"_id": "$status", "count": {"$sum": 1}}}
     ]))
+    by_judge_verdict = list(collection.aggregate([
+        {"$group": {"_id": "$judge_verdict", "count": {"$sum": 1}}}
+    ]))
     by_ticker = list(collection.aggregate([
         {"$group": {"_id": "$asset.ticker", "count": {"$sum": 1}}},
         {"$sort": {"count": -1}},
@@ -105,7 +111,9 @@ def get_stats():
 
     return {
         "total_setups": collection.count_documents({}),
+        "quality_gate_passed": collection.count_documents({"quality_gate_passed": True}),
         "by_status": {d["_id"]: d["count"] for d in by_status},
+        "by_judge_verdict": {d["_id"]: d["count"] for d in by_judge_verdict},
         "top_tickers": [{"ticker": d["_id"], "count": d["count"]} for d in by_ticker],
         "by_channel": [{"channel": d["_id"], "count": d["count"]} for d in by_channel],
     }
@@ -115,6 +123,7 @@ def get_stats():
 def export_json(
     status: Optional[str] = Query("pending"),
     min_confidence: int = Query(3),
+    quality_gate_passed: bool = Query(True),
 ):
     """
     Export setups as a clean JSON array — for the trading engine to bulk-load.
@@ -124,6 +133,7 @@ def export_json(
     query: dict = {"confidence": {"$gte": min_confidence}}
     if status:
         query["status"] = status
+    query["quality_gate_passed"] = quality_gate_passed
 
     cursor = collection.find(query).sort("source.published_at", DESCENDING)
 
