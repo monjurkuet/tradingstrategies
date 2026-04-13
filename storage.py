@@ -11,6 +11,7 @@ from pymongo import MongoClient, ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
 from schema import Direction, ExtractionResult, SetupStatus, TradeSetup
+from storage_queries import build_actionable_query, build_sort_order, build_expired_query
 from setup_state import (
     build_status_history_entry,
     is_engine_owned_status,
@@ -308,11 +309,9 @@ def get_pending_setups(config: dict, min_confidence: int = 2) -> list[dict]:
     Returns plain dicts (engine format).
     """
     collection = get_collection(config)
-    docs = collection.find({
-        "status": SetupStatus.PENDING.value,
-        "confidence": {"$gte": min_confidence},
-        "quality_gate_passed": True,
-    }).sort("source.published_at", DESCENDING)
+    query = build_actionable_query(min_confidence=min_confidence)
+    sort_spec = build_sort_order()
+    docs = collection.find(query).sort(sort_spec[0][0], sort_spec[0][1])
 
     return [
         {k: v for k, v in doc.items() if k != "_id"}
