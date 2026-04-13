@@ -4,6 +4,7 @@ Multi-LLM review pipeline for extracted trade setups.
 
 from __future__ import annotations
 
+from datetime import datetime
 from difflib import SequenceMatcher
 import logging
 import re
@@ -26,7 +27,13 @@ from schema import (
     ReviewVerdict,
     SetupStatus,
     SourceInfo,
+    StatusHistoryEntry,
     TradeSetup,
+)
+from setup_state import (
+    transition_on_review_accept,
+    transition_on_review_rejection,
+    transition_on_review_unavailable,
 )
 
 
@@ -182,6 +189,7 @@ def _review_single_setup(
 
     if setup.judge_verdict == ReviewVerdict.ACCEPT:
         setup.quality_gate_passed = True
+        _transition_status_on_accept(setup)
         return setup
 
     metrics.judge_revise_count += 1
@@ -248,13 +256,14 @@ def _review_single_setup(
         except LLMResponseError as exc:
             return _mark_review_unavailable(revised_setup, metrics, f"arbiter parse failure: {exc}")
 
-        revised_setup.review_trace.append(_make_trace_entry("arbiter", llm_clients["arbiter"].model, arbiter_payload))
-        if _normalize_verdict(arbiter_payload.get("verdict")) == ReviewVerdict.ACCEPT:
-            revised_setup.quality_gate_passed = True
-            revised_setup.judge_verdict = ReviewVerdict.ACCEPT
-            return revised_setup
+    revised_setup.review_trace.append(_make_trace_entry("arbiter", llm_clients["arbiter"].model, arbiter_payload))
+    if _normalize_verdict(arbiter_payload.get("verdict")) == ReviewVerdict.ACCEPT:
+        revised_setup.quality_gate_passed = True
+        revised_setup.judge_verdict = ReviewVerdict.ACCEPT
+        _transition_status_on_accept(revised_setup)
+        return revised_setup
 
-        return _mark_review_rejected(revised_setup, arbiter_payload.get("summary", "arbiter rejected setup"))
+    return _mark_review_rejected(revised_setup, arbiter_payload.get("summary", "arbiter rejected setup"))
 
     return _mark_review_rejected(current_setup, "review could not produce an acceptable setup")
 
@@ -374,28 +383,77 @@ def _fail_closed_reconciler(setups: list[TradeSetup], metrics: ExtractionMetrics
     return setups
 
 
+def _transition_status_on_accept(setup: TradeSetup) -> None:
+    """Transition setup status from PENDING_REVIEW to PENDING on review acceptance."""
+    old_status = setup.status
+    new_status = transition_on_review_accept(old_status)
+    setup.status = new_status
+    setup.status_history.append(
+        StatusHistoryEntry(
+            timestamp=datetime.utcnow(),
+            old_status=old_status,
+            new_status=new_status,
+            changed_by="review_pipeline",
+            notes="review accepted",
+        )
+    )
+
+
 def _drop_after_reconciliation(setup: TradeSetup, reason: str, *, code: str) -> None:
+    old_status = setup.status
+    new_status = transition_on_review_rejection(old_status)
     setup.quality_gate_passed = False
-    setup.status = SetupStatus.SKIPPED
+    setup.status = new_status
     setup.judge_verdict = ReviewVerdict.REJECT
     setup.quality_issues.append(QualityIssue(code=code, message=reason))
+    setup.status_history.append(
+        StatusHistoryEntry(
+            timestamp=datetime.utcnow(),
+            old_status=old_status,
+            new_status=new_status,
+            changed_by="review_pipeline",
+            notes=reason,
+        )
+    )
 
 
 def _mark_review_rejected(setup: TradeSetup, reason: str) -> TradeSetup:
+    old_status = setup.status
+    new_status = transition_on_review_rejection(old_status)
     setup.quality_gate_passed = False
-    setup.status = SetupStatus.SKIPPED
+    setup.status = new_status
     setup.judge_verdict = ReviewVerdict.REJECT
     setup.quality_issues.append(QualityIssue(code="review_rejected", message=reason))
+    setup.status_history.append(
+        StatusHistoryEntry(
+            timestamp=datetime.utcnow(),
+            old_status=old_status,
+            new_status=new_status,
+            changed_by="review_pipeline",
+            notes=reason,
+        )
+    )
     return setup
 
 
 def _mark_review_unavailable(setup: TradeSetup, metrics: ExtractionMetrics, reason: str) -> TradeSetup:
     metrics.review_failure_count += 1
+    old_status = setup.status
+    new_status = transition_on_review_unavailable(old_status)
     setup.quality_gate_passed = False
-    setup.status = SetupStatus.SKIPPED
+    setup.status = new_status
     setup.judge_verdict = ReviewVerdict.UNAVAILABLE
     setup.quality_issues.append(QualityIssue(code="review_unavailable", message=reason))
     setup.review_trace.append(ReviewTraceEntry(stage="review_failure", summary=reason))
+    setup.status_history.append(
+        StatusHistoryEntry(
+            timestamp=datetime.utcnow(),
+            old_status=old_status,
+            new_status=new_status,
+            changed_by="review_pipeline",
+            notes=reason,
+        )
+    )
     return setup
 
 
