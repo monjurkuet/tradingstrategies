@@ -1,56 +1,36 @@
 """
 Multi-LLM review pipeline for extracted trade setups.
+
+This module provides the top-level orchestration for the review pipeline,
+delegating single-setup review to review_service and reconciliation to
+review_reconcile (to be extracted in Task 4.4).
 """
 
 from __future__ import annotations
 
-from datetime import datetime
 import logging
 from typing import Callable
 
-from asset_scope import get_allowed_trade_tickers
 from llm_utils import LLMClient, LLMResponseError, parse_json_object, get_role_max_tokens
-from prompts import (
-    build_arbiter_prompt,
-    build_judge_prompt,
-    build_refiner_prompt,
-    build_video_reconciler_prompt,
-)
+from prompts import build_video_reconciler_prompt
 from dedup import consolidate_setups
-from gating import apply_requirement_filters
-from review_contracts import (
-    clamp_score,
-    effective_judge_verdict,
-    make_trace_entry,
-    normalize_verdict,
-    parse_assessments,
-    HARD_REJECT_THRESHOLDS,
-)
-from review_evidence import (
-    build_evidence_packet,
-    extract_evidence_excerpt,
+from review_contracts import make_trace_entry
+from review_evidence import extract_evidence_excerpt
+from review_service import (
+    review_single_setup,
+    mark_review_unavailable,
+    drop_after_reconciliation,
+    build_setup_payload,
 )
 from schema import (
     ExtractionMetrics,
-    QualityIssue,
-    ReviewAssessment,
-    ReviewTraceEntry,
-    ReviewVerdict,
     SetupStatus,
     SourceInfo,
-    StatusHistoryEntry,
     TradeSetup,
 )
-from setup_state import (
-    transition_on_review_accept,
-    transition_on_review_rejection,
-    transition_on_review_unavailable,
-)
-from validation import apply_structural_validation
 
 
 logger = logging.getLogger(__name__)
-
 
 
 def run_review_pipeline(
@@ -67,7 +47,6 @@ def run_review_pipeline(
     """
     review_config = config.get("review", {})
     review_enabled = bool(review_config.get("enabled", True))
-    judge_required = bool(review_config.get("judge_required_for_actionable", True))
     evidence_window_chars = int(review_config.get("evidence_window_chars", 1200))
 
     reviewed: list[TradeSetup] = []
@@ -83,13 +62,14 @@ def run_review_pipeline(
         )
 
         if not review_enabled:
+            from schema import ReviewVerdict
             setup.quality_gate_passed = True
             setup.judge_verdict = ReviewVerdict.ACCEPT
             reviewed.append(setup)
             continue
 
         reviewed.append(
-            _review_single_setup(
+            review_single_setup(
                 setup,
                 transcript_text,
                 source,
@@ -116,125 +96,6 @@ def run_review_pipeline(
     return reviewed
 
 
-
-def _review_single_setup(
-    setup: TradeSetup,
-    transcript_text: str,
-    source: SourceInfo,
-    llm_clients: dict[str, LLMClient],
-    config: dict,
-    metrics: ExtractionMetrics,
-    build_trade_setup: Callable[[dict, SourceInfo, dict], TradeSetup],
-) -> TradeSetup:
-    review_config = config["review"]
-    allowed_trade_tickers = get_allowed_trade_tickers(config)
-    evidence_packet = build_evidence_packet(setup, source)
-    setup_payload = _setup_payload(setup)
-
-    metrics.judge_called_count += 1
-    judge_raw = llm_clients["judge"].chat(
-        build_judge_prompt(evidence_packet, setup_payload),
-        max_tokens=get_role_max_tokens(config, "judge"),
-    )
-    if not judge_raw:
-        return _mark_review_unavailable(setup, metrics, "judge unavailable")
-
-    try:
-        judge_payload = parse_json_object(judge_raw)
-    except LLMResponseError as exc:
-        return _mark_review_unavailable(setup, metrics, f"judge parse failure: {exc}")
-
-    setup.review_trace.append(make_trace_entry("judge", llm_clients["judge"].model, judge_payload))
-    setup.judge_assessments = parse_assessments(judge_payload.get("assessments"))
-    setup.judge_score = clamp_score(judge_payload.get("overall_score"))
-    setup.judge_verdict = effective_judge_verdict(judge_payload, review_config)
-    _extend_quality_issues_from_review(setup, judge_payload)
-
-    if setup.judge_verdict == ReviewVerdict.REJECT:
-        metrics.judge_reject_count += 1
-        return _mark_review_rejected(setup, "judge rejected setup")
-
-    if setup.judge_verdict == ReviewVerdict.ACCEPT:
-        setup.quality_gate_passed = True
-        _transition_status_on_accept(setup)
-        return setup
-
-    metrics.judge_revise_count += 1
-    max_refine_rounds = max(1, int(review_config.get("max_refine_rounds", 1)))
-    current_setup = setup
-
-    for _ in range(max_refine_rounds):
-        metrics.refine_called_count += 1
-        refiner_raw = llm_clients["refiner"].chat(
-            build_refiner_prompt(evidence_packet, _setup_payload(current_setup), judge_payload),
-            max_tokens=get_role_max_tokens(config, "refiner"),
-        )
-        if not refiner_raw:
-            return _mark_review_unavailable(current_setup, metrics, "refiner unavailable")
-
-        try:
-            refiner_payload = parse_json_object(refiner_raw)
-        except LLMResponseError as exc:
-            return _mark_review_unavailable(current_setup, metrics, f"refiner parse failure: {exc}")
-
-        current_setup.review_trace.append(make_trace_entry("refiner", llm_clients["refiner"].model, refiner_payload))
-        if refiner_payload.get("setup") is None:
-            return _mark_review_rejected(current_setup, refiner_payload.get("summary", "refiner rejected setup"))
-
-        try:
-            revised_setup = build_trade_setup(refiner_payload["setup"], source, config)
-        except Exception as exc:
-            return _mark_review_unavailable(current_setup, metrics, f"refiner build failure: {exc}")
-
-        _inherit_review_metadata(current_setup, revised_setup)
-        revised_setup.evidence_excerpt = extract_evidence_excerpt(
-            transcript_text,
-            revised_setup.raw_quote or current_setup.raw_quote,
-            int(review_config.get("evidence_window_chars", 1200)),
-        )
-        revised_setup.review_trace = list(current_setup.review_trace)
-        revised_setup.review_trace.append(make_trace_entry("refiner_output", llm_clients["refiner"].model, refiner_payload))
-        _extend_quality_issues_from_review(revised_setup, refiner_payload)
-
-        structural_issues = apply_structural_validation(revised_setup, config)
-        if structural_issues:
-            return _mark_review_rejected(revised_setup, "refined setup failed deterministic validation")
-
-        if apply_requirement_filters(
-            revised_setup,
-            min_confidence=config["extraction"].get("min_confidence", 2),
-            require_entry=config["extraction"].get("require_entry", True),
-            require_condition=config["extraction"].get("require_condition", True),
-            require_known_asset=config.get("quality", {}).get("require_known_asset", True),
-            allowed_tickers=allowed_trade_tickers,
-        ):
-            return _mark_review_rejected(revised_setup, "refined setup failed actionability requirements")
-
-        metrics.arbiter_called_count += 1
-        arbiter_raw = llm_clients["arbiter"].chat(
-            build_arbiter_prompt(evidence_packet, setup_payload, _setup_payload(revised_setup), judge_payload),
-            max_tokens=get_role_max_tokens(config, "arbiter"),
-        )
-        if not arbiter_raw:
-            return _mark_review_unavailable(revised_setup, metrics, "arbiter unavailable")
-
-        try:
-            arbiter_payload = parse_json_object(arbiter_raw)
-        except LLMResponseError as exc:
-            return _mark_review_unavailable(revised_setup, metrics, f"arbiter parse failure: {exc}")
-
-    revised_setup.review_trace.append(make_trace_entry("arbiter", llm_clients["arbiter"].model, arbiter_payload))
-    if normalize_verdict(arbiter_payload.get("verdict")) == ReviewVerdict.ACCEPT:
-        revised_setup.quality_gate_passed = True
-        revised_setup.judge_verdict = ReviewVerdict.ACCEPT
-        _transition_status_on_accept(revised_setup)
-        return revised_setup
-
-    return _mark_review_rejected(revised_setup, arbiter_payload.get("summary", "arbiter rejected setup"))
-
-    return _mark_review_rejected(current_setup, "review could not produce an acceptable setup")
-
-
 def _run_video_reconciler(
     setups: list[TradeSetup],
     source: SourceInfo,
@@ -242,7 +103,8 @@ def _run_video_reconciler(
     config: dict,
     metrics: ExtractionMetrics,
 ) -> list[TradeSetup]:
-    accepted = [setup for setup in setups if setup.quality_gate_passed and setup.status != SetupStatus.SKIPPED]
+    """Run video-level reconciler to resolve multiple accepted setups."""
+    accepted = [s for s in setups if s.quality_gate_passed and s.status != SetupStatus.SKIPPED]
     if len(accepted) <= 1:
         return _deterministic_reconcile(setups, config, metrics)
 
@@ -254,15 +116,15 @@ def _run_video_reconciler(
     }
     review_payloads = [
         {
-            "setup_id": setup.setup_id,
-            "ticker": setup.asset.ticker,
-            "direction": setup.direction.value,
-            "judge_score": setup.judge_score,
-            "raw_quote": setup.raw_quote,
-            "evidence_excerpt": setup.evidence_excerpt,
-            "setup": _setup_payload(setup),
+            "setup_id": s.setup_id,
+            "ticker": s.asset.ticker,
+            "direction": s.direction.value,
+            "judge_score": s.judge_score,
+            "raw_quote": s.raw_quote,
+            "evidence_excerpt": s.evidence_excerpt,
+            "setup": build_setup_payload(s),
         }
-        for setup in accepted
+        for s in accepted
     ]
     reconciler_raw = llm_clients["arbiter"].chat(
         build_video_reconciler_prompt(video_context, review_payloads),
@@ -280,7 +142,7 @@ def _run_video_reconciler(
     if not isinstance(decisions, list):
         return _fail_closed_reconciler(setups, metrics, "video reconciler returned invalid decisions")
 
-    by_id = {setup.setup_id: setup for setup in accepted}
+    by_id = {s.setup_id: s for s in accepted}
     decided_ids: set[str] = set()
     for decision in decisions:
         if not isinstance(decision, dict):
@@ -294,7 +156,7 @@ def _run_video_reconciler(
         setup.review_trace.append(make_trace_entry("video_reconciler", llm_clients["arbiter"].model, decision))
         if action == "drop":
             metrics.video_reconciler_drop_count += 1
-            _drop_after_reconciliation(
+            drop_after_reconciliation(
                 setup,
                 decision.get("reason", "video reconciler dropped setup"),
                 code="video_reconciler_dropped",
@@ -302,7 +164,7 @@ def _run_video_reconciler(
 
     for setup_id, setup in by_id.items():
         if setup_id not in decided_ids:
-            _drop_after_reconciliation(
+            drop_after_reconciliation(
                 setup,
                 "video reconciler omitted a decision for this setup",
                 code="video_reconciler_dropped",
@@ -317,26 +179,28 @@ def _deterministic_reconcile(
     config: dict,
     metrics: ExtractionMetrics,
 ) -> list[TradeSetup]:
-    accepted = [setup for setup in setups if setup.quality_gate_passed and setup.status != SetupStatus.SKIPPED]
-    other = [setup for setup in setups if not (setup.quality_gate_passed and setup.status != SetupStatus.SKIPPED)]
+    """Run deterministic reconciliation (dedup) on accepted setups."""
+    accepted = [s for s in setups if s.quality_gate_passed and s.status != SetupStatus.SKIPPED]
+    other = [s for s in setups if not (s.quality_gate_passed and s.status != SetupStatus.SKIPPED)]
     reconciled, deduplicated_count = consolidate_setups(accepted, config)
     metrics.deduplicated_setup_count += deduplicated_count
     return reconciled + other
 
 
 def _apply_post_review_cap(setups: list[TradeSetup], config: dict, metrics: ExtractionMetrics) -> None:
+    """Apply max setups per video cap, dropping excess by score."""
     max_setups = int(config["extraction"].get("max_setups_per_video", 20))
-    accepted = [setup for setup in setups if setup.quality_gate_passed and setup.status != SetupStatus.SKIPPED]
+    accepted = [s for s in setups if s.quality_gate_passed and s.status != SetupStatus.SKIPPED]
     if len(accepted) <= max_setups:
         return
 
     metrics.cap_triggered = True
-    accepted.sort(key=lambda setup: (
-        setup.judge_score if setup.judge_score is not None else -1.0,
-        setup.confidence,
-    ), reverse=True)
+    accepted.sort(
+        key=lambda s: (s.judge_score if s.judge_score is not None else -1.0, s.confidence),
+        reverse=True,
+    )
     for setup in accepted[max_setups:]:
-        _drop_after_reconciliation(
+        drop_after_reconciliation(
             setup,
             "post-review cap exceeded",
             code="post_review_cap_dropped",
@@ -344,136 +208,8 @@ def _apply_post_review_cap(setups: list[TradeSetup], config: dict, metrics: Extr
 
 
 def _fail_closed_reconciler(setups: list[TradeSetup], metrics: ExtractionMetrics, reason: str) -> list[TradeSetup]:
+    """Fail closed when video reconciler is unavailable."""
     for setup in setups:
         if setup.quality_gate_passed and setup.status != SetupStatus.SKIPPED:
-            _mark_review_unavailable(setup, metrics, reason)
+            mark_review_unavailable(setup, metrics, reason)
     return setups
-
-
-def _transition_status_on_accept(setup: TradeSetup) -> None:
-    """Transition setup status from PENDING_REVIEW to PENDING on review acceptance."""
-    old_status = setup.status
-    new_status = transition_on_review_accept(old_status)
-    setup.status = new_status
-    setup.status_history.append(
-        StatusHistoryEntry(
-            timestamp=datetime.utcnow(),
-            old_status=old_status,
-            new_status=new_status,
-            changed_by="review_pipeline",
-            notes="review accepted",
-        )
-    )
-
-
-def _drop_after_reconciliation(setup: TradeSetup, reason: str, *, code: str) -> None:
-    old_status = setup.status
-    new_status = transition_on_review_rejection(old_status)
-    setup.quality_gate_passed = False
-    setup.status = new_status
-    setup.judge_verdict = ReviewVerdict.REJECT
-    setup.quality_issues.append(QualityIssue(code=code, message=reason))
-    setup.status_history.append(
-        StatusHistoryEntry(
-            timestamp=datetime.utcnow(),
-            old_status=old_status,
-            new_status=new_status,
-            changed_by="review_pipeline",
-            notes=reason,
-        )
-    )
-
-
-def _mark_review_rejected(setup: TradeSetup, reason: str) -> TradeSetup:
-    old_status = setup.status
-    new_status = transition_on_review_rejection(old_status)
-    setup.quality_gate_passed = False
-    setup.status = new_status
-    setup.judge_verdict = ReviewVerdict.REJECT
-    setup.quality_issues.append(QualityIssue(code="review_rejected", message=reason))
-    setup.status_history.append(
-        StatusHistoryEntry(
-            timestamp=datetime.utcnow(),
-            old_status=old_status,
-            new_status=new_status,
-            changed_by="review_pipeline",
-            notes=reason,
-        )
-    )
-    return setup
-
-
-def _mark_review_unavailable(setup: TradeSetup, metrics: ExtractionMetrics, reason: str) -> TradeSetup:
-    metrics.review_failure_count += 1
-    old_status = setup.status
-    new_status = transition_on_review_unavailable(old_status)
-    setup.quality_gate_passed = False
-    setup.status = new_status
-    setup.judge_verdict = ReviewVerdict.UNAVAILABLE
-    setup.quality_issues.append(QualityIssue(code="review_unavailable", message=reason))
-    setup.review_trace.append(ReviewTraceEntry(stage="review_failure", summary=reason))
-    setup.status_history.append(
-        StatusHistoryEntry(
-            timestamp=datetime.utcnow(),
-            old_status=old_status,
-            new_status=new_status,
-            changed_by="review_pipeline",
-            notes=reason,
-        )
-    )
-    return setup
-
-
-def _inherit_review_metadata(original: TradeSetup, revised: TradeSetup) -> None:
-    revised.extraction_context = original.extraction_context.model_copy(deep=True)
-    revised.quality_issues = list(original.quality_issues)
-    revised.judge_assessments = list(original.judge_assessments)
-    revised.judge_score = original.judge_score
-    revised.judge_verdict = original.judge_verdict
-    revised.review_trace = list(original.review_trace)
-
-
-
-
-def _setup_payload(setup: TradeSetup) -> dict:
-    payload = setup.model_dump(mode="json")
-    for key in (
-        "setup_id",
-        "source",
-        "status",
-        "status_history",
-        "extracted_at",
-        "updated_at",
-        "expires_at",
-        "quality_issues",
-        "quality_gate_passed",
-        "judge_verdict",
-        "judge_score",
-        "judge_assessments",
-        "evidence_excerpt",
-        "review_trace",
-        "extraction_context",
-    ):
-        payload.pop(key, None)
-    return payload
-
-
-
-
-def _extend_quality_issues_from_review(setup: TradeSetup, payload: dict) -> None:
-    issue_codes = payload.get("issue_codes", [])
-    if not isinstance(issue_codes, list):
-        return
-    summary = str(payload.get("summary", "")).strip()
-    for code in issue_codes:
-        setup.quality_issues.append(QualityIssue(
-            code=str(code),
-            message=summary or f"Review flagged issue: {code}",
-        ))
-
-
-
-
-
-
-
