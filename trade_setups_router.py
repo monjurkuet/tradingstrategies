@@ -14,6 +14,7 @@ from pydantic import BaseModel
 from pymongo import MongoClient, DESCENDING
 
 from config import load_config
+from setup_state import SetupStatus, build_status_history_entry, can_transition
 
 router = APIRouter(prefix="/api/v1/trade-setups", tags=["Trade Setups"])
 
@@ -178,11 +179,11 @@ def update_status(setup_id: str, body: StatusUpdate):
 
     Valid statuses: pending_review | pending | triggered | active | hit_tp | hit_sl | invalidated | expired | skipped
     """
-    valid_statuses = {
-        "pending_review", "pending", "triggered", "active",
-        "hit_tp", "hit_sl", "invalidated", "expired", "skipped"
-    }
-    if body.status not in valid_statuses:
+    # Validate status is a valid SetupStatus enum value
+    try:
+        new_status = SetupStatus(body.status)
+    except ValueError:
+        valid_statuses = [s.value for s in SetupStatus]
         raise HTTPException(status_code=400, detail=f"Invalid status: {body.status}. Valid: {valid_statuses}")
 
     collection = get_collection()
@@ -190,21 +191,28 @@ def update_status(setup_id: str, body: StatusUpdate):
     if not doc:
         raise HTTPException(status_code=404, detail=f"Setup {setup_id} not found")
 
-    now = datetime.utcnow().isoformat()
     old_status = doc.get("status", "unknown")
 
-    history_entry = {
-        "timestamp": now,
-        "old_status": old_status,
-        "new_status": body.status,
-        "changed_by": body.changed_by,
-        "notes": body.notes or "",
-    }
+    # Validate transition is allowed
+    if not can_transition(old_status, new_status):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid transition from {old_status} to {new_status.value}"
+        )
+
+    now = datetime.utcnow().isoformat()
+
+    history_entry = build_status_history_entry(
+        old_status,
+        new_status,
+        changed_by=body.changed_by,
+        notes=body.notes,
+    )
 
     collection.update_one(
         {"setup_id": setup_id},
         {
-            "$set": {"status": body.status, "updated_at": now},
+            "$set": {"status": new_status.value, "updated_at": now},
             "$push": {"status_history": history_entry},
         }
     )
@@ -212,6 +220,6 @@ def update_status(setup_id: str, body: StatusUpdate):
     return {
         "setup_id": setup_id,
         "old_status": old_status,
-        "new_status": body.status,
+        "new_status": new_status.value,
         "updated_at": now,
     }

@@ -436,6 +436,115 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(eth_hit_tp["status_history"], [])
         self.assertEqual(eth_hit_tp["quality_issues"], [])
 
+class StorageUsesLifecycleHelpersTests(unittest.TestCase):
+    """Test that storage.py uses setup_state lifecycle helpers."""
+
+    def make_setup(
+        self,
+        *,
+        setup_id: str = "setup-btc-long",
+        ticker: str = "BTC",
+        direction: Direction = Direction.LONG,
+        status: SetupStatus = SetupStatus.PENDING,
+        published_at: str = "2026-04-10T10:00:00",
+        entry_price: float = 50000,
+        target_price: float = 52000,
+        stop_price: float = 49000,
+        confidence: int = 4,
+        quality_gate_passed: bool = True,
+        judge_verdict: ReviewVerdict = ReviewVerdict.ACCEPT,
+    ) -> TradeSetup:
+        return TradeSetup(
+            setup_id=setup_id,
+            source=SourceInfo(
+                video_id=f"video-{setup_id}",
+                video_title=f"Video for {setup_id}",
+                channel_id="channel-1",
+                channel_title="Channel One",
+                published_at=published_at,
+                video_url=f"https://example.com/watch?v={setup_id}",
+            ),
+            asset=AssetInfo(ticker=ticker),
+            direction=direction,
+            entry=PriceEntry(price=float(entry_price)),
+            targets=[TakeProfit(price=float(target_price), label="TP1")],
+            stop_loss=StopLoss(price=float(stop_price)),
+            trigger_conditions=["break level"],
+            validation_conditions=[],
+            invalidation_conditions=[],
+            raw_quote="quote",
+            analyst_notes="notes",
+            confidence=confidence,
+            quality_gate_passed=quality_gate_passed,
+            judge_verdict=judge_verdict,
+            evidence_excerpt="evidence",
+            status=status,
+            extracted_at="2026-04-10T10:05:00",
+            updated_at="2026-04-10T10:06:00",
+        )
+
+    def test_upsert_uses_is_engine_owned_status_for_rerun_protection(self) -> None:
+        """Test that upsert_setup uses is_engine_owned_status() helper."""
+        from setup_state import ENGINE_OWNED_STATUSES
+
+        # Test that all engine-owned statuses are protected
+        for engine_status in ENGINE_OWNED_STATUSES:
+            existing = self.make_setup(
+                setup_id=f"setup-{engine_status.value}",
+                status=engine_status,
+            )
+            existing_doc = existing.model_dump(mode="json")
+            collection_for_status = FakeCollection([existing_doc])
+
+            rerun = self.make_setup(
+                setup_id=f"setup-{engine_status.value}",
+                status=SetupStatus.PENDING_REVIEW,  # Different status
+                confidence=5,
+            )
+
+            action = upsert_setup(rerun, collection_for_status)
+
+            self.assertEqual(action, "updated")
+            stored = collection_for_status.find_one({"setup_id": f"setup-{engine_status.value}"})
+            # Status should remain unchanged because engine owns it
+            self.assertEqual(stored["status"], engine_status.value)
+
+    def test_upsert_uses_build_status_history_entry_for_history(self) -> None:
+        """Test that upsert_setup uses build_status_history_entry() helper."""
+        existing = self.make_setup(
+            setup_id="setup-history-test",
+            status=SetupStatus.PENDING,
+        )
+        collection = FakeCollection([existing.model_dump(mode="json")])
+
+        rerun = self.make_setup(
+            setup_id="setup-history-test",
+            status=SetupStatus.PENDING,
+            confidence=5,
+        )
+
+        with patch("storage.build_status_history_entry") as mock_build:
+            mock_build.return_value = {
+                "timestamp": "2026-04-10T10:10:00",
+                "old_status": "pending",
+                "new_status": "pending",
+                "changed_by": "pipeline_rerun",
+                "notes": "Re-extracted from video",
+            }
+
+            action = upsert_setup(rerun, collection)
+
+            self.assertEqual(action, "updated")
+            # Verify the helper was called
+            mock_build.assert_called_once()
+            call_kwargs = mock_build.call_args
+            self.assertEqual(call_kwargs.args[0], SetupStatus.PENDING)
+            self.assertEqual(call_kwargs.args[1], SetupStatus.PENDING)
+
+            stored = collection.find_one({"setup_id": "setup-history-test"})
+            # Verify the returned entry was used
+            self.assertEqual(stored["status_history"][-1]["changed_by"], "pipeline_rerun")
+
 
 if __name__ == "__main__":
     unittest.main()

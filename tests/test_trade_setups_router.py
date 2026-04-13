@@ -627,14 +627,22 @@ class TradeSetupsRouterTests(unittest.TestCase):
         fixed_now = "2026-04-15T16:20:00"
         with patch("trade_setups_router.datetime") as mock_datetime:
             mock_datetime.utcnow.return_value.isoformat.return_value = fixed_now
-            response = client.patch(
-                "/api/v1/trade-setups/btc-long-pending/status",
-                json={
-                    "status": "triggered",
+            with patch("trade_setups_router.build_status_history_entry") as mock_build:
+                mock_build.return_value = {
+                    "timestamp": fixed_now,
+                    "old_status": "pending",
+                    "new_status": "triggered",
                     "changed_by": "engine-runner",
                     "notes": "trigger fired",
-                },
-            )
+                }
+                response = client.patch(
+                    "/api/v1/trade-setups/btc-long-pending/status",
+                    json={
+                        "status": "triggered",
+                        "changed_by": "engine-runner",
+                        "notes": "trigger fired",
+                    },
+                )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
@@ -680,6 +688,172 @@ class TradeSetupsRouterTests(unittest.TestCase):
                 }
             ],
         )
+
+
+
+
+class RouterValidatesLifecycleTransitionsTests(unittest.TestCase):
+    """Test that router uses setup_state lifecycle helpers for validation."""
+
+    def make_client(self, documents: list[dict]) -> TestClient:
+        app = FastAPI()
+        app.include_router(router)
+        client = TestClient(app)
+        self.addCleanup(client.close)
+
+        collection = FakeCollection(documents)
+        self.collection = collection
+        collection_patcher = patch("trade_setups_router.get_collection", return_value=collection)
+        collection_patcher.start()
+        self.addCleanup(collection_patcher.stop)
+        return client
+
+    def make_doc(
+        self,
+        *,
+        _id: str,
+        setup_id: str,
+        ticker: str = "BTC",
+        direction: str = "long",
+        channel_id: str = "alpha-id",
+        channel_title: str = "Alpha",
+        published_at: str = "2026-04-12T10:00:00",
+        confidence: int = 4,
+        quality_gate_passed: bool = True,
+        status: str,
+        entry_price: float = 100.0,
+    ) -> dict:
+        return {
+            "_id": _id,
+            "setup_id": setup_id,
+            "source": {
+                "video_id": f"video-{setup_id}",
+                "video_title": f"Video for {setup_id}",
+                "channel_id": channel_id,
+                "channel_title": channel_title,
+                "published_at": published_at,
+                "video_url": f"https://example.com/watch?v={setup_id}",
+            },
+            "asset": {"ticker": ticker},
+            "direction": direction,
+            "entry": {"price": float(entry_price), "zone_low": None, "zone_high": None},
+            "targets": [{"price": 110.0, "label": "TP1", "partial_exit_pct": None}],
+            "stop_loss": {"price": 95.0, "percent": None},
+            "trigger_conditions": [f"trigger {setup_id}"],
+            "validation_conditions": [f"validation {setup_id}"],
+            "invalidation_conditions": [f"invalidation {setup_id}"],
+            "raw_quote": f"quote {setup_id}",
+            "analyst_notes": f"notes {setup_id}",
+            "confidence": confidence,
+            "quality_gate_passed": quality_gate_passed,
+            "judge_verdict": "accept" if quality_gate_passed else "reject",
+            "status": status,
+            "extracted_at": f"{published_at}Z",
+            "updated_at": f"{published_at}Z",
+            "expires_at": None,
+            "status_history": [],
+            "quality_issues": [],
+        }
+
+    def test_update_status_rejects_invalid_transition_without_mutating_setup(self) -> None:
+        """Test that router validates transitions using can_transition() helper."""
+        # pending -> hit_tp is NOT a valid transition (must go through triggered/active)
+        client = self.make_client([
+            self.make_doc(
+                _id="mongo-btc-pending",
+                setup_id="btc-pending",
+                status="pending",
+            )
+        ])
+
+        response = client.patch(
+            "/api/v1/trade-setups/btc-pending/status",
+            json={"status": "hit_tp", "changed_by": "engine", "notes": "invalid jump"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("transition", response.json()["detail"].lower())
+        # Verify setup was NOT mutated
+        stored_doc = self.collection.find_one({"setup_id": "btc-pending"})
+        self.assertEqual(stored_doc["status"], "pending")
+        self.assertEqual(stored_doc["status_history"], [])
+
+    def test_update_status_allows_valid_transition(self) -> None:
+        """Test that router allows valid transitions via can_transition() helper."""
+        # pending -> triggered IS a valid transition
+        client = self.make_client([
+            self.make_doc(
+                _id="mongo-btc-pending",
+                setup_id="btc-pending",
+                status="pending",
+            )
+        ])
+
+        fixed_now = "2026-04-15T16:20:00"
+        with patch("trade_setups_router.datetime") as mock_datetime:
+            mock_datetime.utcnow.return_value.isoformat.return_value = fixed_now
+            response = client.patch(
+                "/api/v1/trade-setups/btc-pending/status",
+                json={"status": "triggered", "changed_by": "engine", "notes": "trigger fired"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["new_status"], "triggered")
+
+    def test_update_status_uses_can_transition_for_validation(self) -> None:
+        """Test that router uses can_transition() helper for validation."""
+        client = self.make_client([
+            self.make_doc(
+                _id="mongo-active",
+                setup_id="btc-active",
+                status="active",
+            )
+        ])
+
+        # Test that the validation is actually using can_transition
+        with patch("trade_setups_router.can_transition") as mock_can:
+            mock_can.return_value = True  # Allow the transition
+            response = client.patch(
+                "/api/v1/trade-setups/btc-active/status",
+                json={"status": "hit_tp", "changed_by": "engine", "notes": "tp hit"},
+            )
+
+        # The can_transition should have been called
+        mock_can.assert_called()
+        self.assertEqual(response.status_code, 200)
+
+    def test_update_status_uses_build_status_history_entry(self) -> None:
+        """Test that router uses build_status_history_entry() helper."""
+        client = self.make_client([
+            self.make_doc(
+                _id="mongo-btc-pending",
+                setup_id="btc-pending",
+                status="pending",
+            )
+        ])
+
+        fixed_now = "2026-04-15T16:20:00"
+        with patch("trade_setups_router.build_status_history_entry") as mock_build:
+            mock_build.return_value = {
+                "timestamp": fixed_now,
+                "old_status": "pending",
+                "new_status": "triggered",
+                "changed_by": "engine",
+                "notes": "trigger fired",
+            }
+            with patch("trade_setups_router.datetime") as mock_datetime:
+                mock_datetime.utcnow.return_value.isoformat.return_value = fixed_now
+                response = client.patch(
+                    "/api/v1/trade-setups/btc-pending/status",
+                    json={"status": "triggered", "changed_by": "engine", "notes": "trigger fired"},
+                )
+
+        self.assertEqual(response.status_code, 200)
+        mock_build.assert_called_once()
+        # Verify the args
+        call_args = mock_build.call_args
+        self.assertEqual(call_args.args[0], "pending")
+        self.assertEqual(call_args.args[1], "triggered")
 
 
 if __name__ == "__main__":

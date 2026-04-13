@@ -12,6 +12,7 @@ from pymongo import MongoClient, ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
 from schema import ExtractionResult, SetupStatus, TradeSetup
+from setup_state import build_status_history_entry, is_engine_owned_status
 
 logger = logging.getLogger(__name__)
 
@@ -106,9 +107,15 @@ def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
     }
 
     # Only update status if engine hasn't touched it yet
-    if current_status not in engine_statuses:
+    if not is_engine_owned_status(current_status):
         update_fields["status"] = doc.get("status", current_status)
-        history_entry["new_status"] = update_fields["status"]
+        history_entry = build_status_history_entry(
+            current_status,
+            update_fields["status"],
+            changed_by="pipeline_rerun",
+            notes="Re-extracted from video",
+            timestamp=now,
+        )
 
     collection.update_one(
         {"setup_id": setup.setup_id},
