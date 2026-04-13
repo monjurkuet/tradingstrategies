@@ -542,26 +542,39 @@ class TradeSetupsRouterTests(unittest.TestCase):
         response = client.get("/api/v1/trade-setups/stats/summary")
 
         self.assertEqual(response.status_code, 200)
+        summary = response.json()
         self.assertEqual(
-            response.json(),
+            set(summary),
             {
-                "total_setups": 5,
-                "quality_gate_passed": 4,
-                "by_status": {"pending": 4, "pending_review": 1},
-                "by_judge_verdict": {"accept": 4, "reject": 1},
-                "top_tickers": [
-                    {"ticker": "BTC", "count": 2},
-                    {"ticker": "ETH", "count": 1},
-                    {"ticker": "SOL", "count": 1},
-                    {"ticker": "ADA", "count": 1},
-                ],
-                "by_channel": [
-                    {"channel": "Alpha", "count": 2},
-                    {"channel": "Beta", "count": 1},
-                    {"channel": "Gamma", "count": 1},
-                    {"channel": "Delta", "count": 1},
-                ],
+                "total_setups",
+                "quality_gate_passed",
+                "by_status",
+                "by_judge_verdict",
+                "top_tickers",
+                "by_channel",
             },
+        )
+        self.assertEqual(summary["total_setups"], 5)
+        self.assertEqual(summary["quality_gate_passed"], 4)
+        self.assertEqual(summary["by_status"], {"pending": 4, "pending_review": 1})
+        self.assertEqual(summary["by_judge_verdict"], {"accept": 4, "reject": 1})
+        self.assertEqual(summary["top_tickers"][0], {"ticker": "BTC", "count": 2})
+        self.assertCountEqual(
+            summary["top_tickers"][1:],
+            [
+                {"ticker": "ETH", "count": 1},
+                {"ticker": "SOL", "count": 1},
+                {"ticker": "ADA", "count": 1},
+            ],
+        )
+        self.assertEqual(summary["by_channel"][0], {"channel": "Alpha", "count": 2})
+        self.assertCountEqual(
+            summary["by_channel"][1:],
+            [
+                {"channel": "Beta", "count": 1},
+                {"channel": "Gamma", "count": 1},
+                {"channel": "Delta", "count": 1},
+            ],
         )
 
     def test_update_status_rejects_invalid_status_without_mutating_setup(self) -> None:
