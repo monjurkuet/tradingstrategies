@@ -5,7 +5,12 @@ from datetime import datetime
 from unittest.mock import patch
 
 from schema import AssetInfo, Direction, PriceEntry, ReviewVerdict, SetupStatus, SourceInfo, StopLoss, TakeProfit, TradeSetup
-from storage import get_pending_setups, upsert_setup
+from storage import (
+    expire_old_setups,
+    get_pending_setups,
+    skip_out_of_scope_pending_setups,
+    upsert_setup,
+)
 from tests.fakes import FakeCollection
 
 
@@ -190,6 +195,38 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(stored["status_history"][-1]["new_status"], SetupStatus.ACTIVE.value)
         self.assertEqual(stored["status_history"][-1]["changed_by"], "pipeline_rerun")
 
+    def make_stored_doc(
+        self,
+        *,
+        _id: str,
+        setup_id: str,
+        status: SetupStatus,
+        ticker: str = "BTC",
+        published_at: str = "2026-04-10T10:00:00",
+        extracted_at: str = "2026-04-10T10:05:00",
+        updated_at: str = "2026-04-10T10:06:00",
+        confidence: int = 4,
+        quality_gate_passed: bool = True,
+        judge_verdict: ReviewVerdict = ReviewVerdict.ACCEPT,
+        status_history: list[dict] | None = None,
+        quality_issues: list[dict] | None = None,
+    ) -> dict:
+        doc = self.make_setup(
+            setup_id=setup_id,
+            ticker=ticker,
+            status=status,
+            published_at=published_at,
+            confidence=confidence,
+            quality_gate_passed=quality_gate_passed,
+            judge_verdict=judge_verdict,
+        ).model_dump(mode="json")
+        doc["_id"] = _id
+        doc["extracted_at"] = extracted_at
+        doc["updated_at"] = updated_at
+        doc["status_history"] = status_history or []
+        doc["quality_issues"] = quality_issues or []
+        return doc
+
     @patch("storage.get_collection")
     def test_get_pending_setups_returns_actionable_pending_docs_for_engine(self, get_collection) -> None:
         collection = FakeCollection(
@@ -245,6 +282,159 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(all("_id" not in doc for doc in docs))
         self.assertEqual(docs[0]["source"]["published_at"], "2026-04-11T10:00:00")
         self.assertEqual(docs[1]["source"]["published_at"], "2026-04-10T10:00:00")
+
+    def test_expire_old_setups_expires_only_stale_pending_states(self) -> None:
+        collection = FakeCollection(
+            [
+                self.make_stored_doc(
+                    _id="mongo-stale-pending",
+                    setup_id="stale-pending",
+                    status=SetupStatus.PENDING,
+                    extracted_at="2020-01-01T00:00:00",
+                ),
+                self.make_stored_doc(
+                    _id="mongo-stale-review",
+                    setup_id="stale-review",
+                    status=SetupStatus.PENDING_REVIEW,
+                    extracted_at="2020-01-01T00:00:00",
+                ),
+                self.make_stored_doc(
+                    _id="mongo-fresh-pending",
+                    setup_id="fresh-pending",
+                    status=SetupStatus.PENDING,
+                    extracted_at="2099-01-01T00:00:00",
+                ),
+                self.make_stored_doc(
+                    _id="mongo-active",
+                    setup_id="active-old",
+                    status=SetupStatus.ACTIVE,
+                    extracted_at="2020-01-01T00:00:00",
+                ),
+                self.make_stored_doc(
+                    _id="mongo-hit-tp",
+                    setup_id="hit-tp-old",
+                    status=SetupStatus.HIT_TP,
+                    extracted_at="2020-01-01T00:00:00",
+                ),
+            ]
+        )
+
+        with patch("storage.get_collection", return_value=collection):
+            expired_count = expire_old_setups({"storage": {"setup_expiry_days": 30}})
+
+        self.assertEqual(expired_count, 2)
+
+        stale_pending = collection.find_one({"setup_id": "stale-pending"})
+        self.assertEqual(stale_pending["status"], SetupStatus.EXPIRED.value)
+        self.assertEqual(stale_pending["status_history"][-1]["old_status"], SetupStatus.PENDING.value)
+        self.assertEqual(stale_pending["status_history"][-1]["new_status"], SetupStatus.EXPIRED.value)
+        self.assertEqual(stale_pending["status_history"][-1]["changed_by"], "pipeline_expiry")
+        self.assertEqual(stale_pending["status_history"][-1]["notes"], "Auto-expired after 30 days")
+
+        stale_review = collection.find_one({"setup_id": "stale-review"})
+        self.assertEqual(stale_review["status"], SetupStatus.EXPIRED.value)
+        # Current expiry history records "pending" for both pending states.
+        self.assertEqual(stale_review["status_history"][-1]["old_status"], SetupStatus.PENDING.value)
+        self.assertEqual(stale_review["status_history"][-1]["new_status"], SetupStatus.EXPIRED.value)
+        self.assertEqual(stale_review["status_history"][-1]["changed_by"], "pipeline_expiry")
+
+        fresh_pending = collection.find_one({"setup_id": "fresh-pending"})
+        self.assertEqual(fresh_pending["status"], SetupStatus.PENDING.value)
+        self.assertEqual(fresh_pending["status_history"], [])
+
+        active_old = collection.find_one({"setup_id": "active-old"})
+        self.assertEqual(active_old["status"], SetupStatus.ACTIVE.value)
+        self.assertEqual(active_old["status_history"], [])
+
+        hit_tp_old = collection.find_one({"setup_id": "hit-tp-old"})
+        self.assertEqual(hit_tp_old["status"], SetupStatus.HIT_TP.value)
+        self.assertEqual(hit_tp_old["status_history"], [])
+
+    def test_skip_out_of_scope_pending_setups_skips_only_pending_states(self) -> None:
+        collection = FakeCollection(
+            [
+                self.make_stored_doc(
+                    _id="mongo-eth-pending",
+                    setup_id="eth-pending",
+                    ticker="ETH",
+                    status=SetupStatus.PENDING,
+                ),
+                self.make_stored_doc(
+                    _id="mongo-sol-review",
+                    setup_id="sol-review",
+                    ticker="SOL",
+                    status=SetupStatus.PENDING_REVIEW,
+                ),
+                self.make_stored_doc(
+                    _id="mongo-btc-pending",
+                    setup_id="btc-pending",
+                    ticker="BTC",
+                    status=SetupStatus.PENDING,
+                ),
+                self.make_stored_doc(
+                    _id="mongo-eth-triggered",
+                    setup_id="eth-triggered",
+                    ticker="ETH",
+                    status=SetupStatus.TRIGGERED,
+                ),
+                self.make_stored_doc(
+                    _id="mongo-eth-active",
+                    setup_id="eth-active",
+                    ticker="ETH",
+                    status=SetupStatus.ACTIVE,
+                ),
+                self.make_stored_doc(
+                    _id="mongo-eth-hit-tp",
+                    setup_id="eth-hit-tp",
+                    ticker="ETH",
+                    status=SetupStatus.HIT_TP,
+                ),
+            ]
+        )
+
+        with (
+            patch("storage.get_collection", return_value=collection),
+            patch("storage.get_allowed_trade_tickers", return_value={"BTC"}),
+        ):
+            skipped_count = skip_out_of_scope_pending_setups({"storage": {}})
+
+        self.assertEqual(skipped_count, 2)
+
+        eth_pending = collection.find_one({"setup_id": "eth-pending"})
+        self.assertEqual(eth_pending["status"], SetupStatus.SKIPPED.value)
+        self.assertFalse(eth_pending["quality_gate_passed"])
+        self.assertEqual(eth_pending["judge_verdict"], ReviewVerdict.REJECT.value)
+        # Current scope cleanup history uses one combined label for both pending states.
+        self.assertEqual(eth_pending["status_history"][-1]["old_status"], "pending_or_pending_review")
+        self.assertEqual(eth_pending["status_history"][-1]["new_status"], SetupStatus.SKIPPED.value)
+        self.assertEqual(eth_pending["status_history"][-1]["changed_by"], "pipeline_scope_cleanup")
+        self.assertEqual(eth_pending["quality_issues"][-1]["code"], "out_of_scope_asset")
+
+        sol_review = collection.find_one({"setup_id": "sol-review"})
+        self.assertEqual(sol_review["status"], SetupStatus.SKIPPED.value)
+        self.assertEqual(sol_review["status_history"][-1]["old_status"], "pending_or_pending_review")
+        self.assertEqual(sol_review["status_history"][-1]["new_status"], SetupStatus.SKIPPED.value)
+        self.assertEqual(sol_review["quality_issues"][-1]["code"], "out_of_scope_asset")
+
+        btc_pending = collection.find_one({"setup_id": "btc-pending"})
+        self.assertEqual(btc_pending["status"], SetupStatus.PENDING.value)
+        self.assertEqual(btc_pending["status_history"], [])
+        self.assertEqual(btc_pending["quality_issues"], [])
+
+        eth_triggered = collection.find_one({"setup_id": "eth-triggered"})
+        self.assertEqual(eth_triggered["status"], SetupStatus.TRIGGERED.value)
+        self.assertEqual(eth_triggered["status_history"], [])
+        self.assertEqual(eth_triggered["quality_issues"], [])
+
+        eth_active = collection.find_one({"setup_id": "eth-active"})
+        self.assertEqual(eth_active["status"], SetupStatus.ACTIVE.value)
+        self.assertEqual(eth_active["status_history"], [])
+        self.assertEqual(eth_active["quality_issues"], [])
+
+        eth_hit_tp = collection.find_one({"setup_id": "eth-hit-tp"})
+        self.assertEqual(eth_hit_tp["status"], SetupStatus.HIT_TP.value)
+        self.assertEqual(eth_hit_tp["status_history"], [])
+        self.assertEqual(eth_hit_tp["quality_issues"], [])
 
 
 if __name__ == "__main__":
