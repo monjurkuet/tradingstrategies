@@ -186,6 +186,7 @@ class RunCliTests(unittest.TestCase):
             limit=config["fetch"]["videos_per_channel"],
             api_base_url=config["api"]["youtube_base_url"],
             api_key=config["api"].get("api_key"),
+            timeout=config["api"].get("timeout_seconds", 30),
         )
         analyze_all_videos.assert_called_once_with(videos, config)
         store_results.assert_called_once_with(results, config)

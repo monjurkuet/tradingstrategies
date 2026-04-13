@@ -179,6 +179,7 @@ def fetch_videos_with_transcripts(
     limit: int = 10,
     api_base_url: str = "http://localhost:18080",
     api_key: str | None = None,
+    timeout: int = 30,
     trigger_if_missing: bool = True,
     max_transcription_wait: int = 300,
 ) -> list[VideoWithTranscript]:
@@ -186,7 +187,7 @@ def fetch_videos_with_transcripts(
     Main fetch function for one channel.
     Returns list of VideoWithTranscript objects (only those with transcripts).
     """
-    client = YouTubeAPIClient(api_base_url, api_key=api_key)
+    client = YouTubeAPIClient(api_base_url, api_key=api_key, timeout=timeout)
     results = []
 
     logger.info(f"Fetching {limit} videos for channel: {channel_title} ({channel_id})")
@@ -262,6 +263,7 @@ def fetch_all_channels(config: dict) -> list[VideoWithTranscript]:
             limit=limit,
             api_base_url=api_url,
             api_key=api_key,
+            timeout=config["api"].get("timeout_seconds", 30),
         )
         all_results.extend(channel_results)
 

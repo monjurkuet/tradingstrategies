@@ -92,6 +92,7 @@ def run_pipeline(args, config: dict):
                 limit=config["fetch"]["videos_per_channel"],
                 api_base_url=config["api"]["youtube_base_url"],
                 api_key=config["api"].get("api_key"),
+                timeout=config["api"].get("timeout_seconds", 30),
             ))
     else:
         videos = fetch_all_channels(config)

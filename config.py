@@ -83,6 +83,7 @@ def get_redacted_config(config: dict[str, Any]) -> dict[str, Any]:
     return {
         "api": {
             "youtube_base_url": _nested_get(config, "api", "youtube_base_url"),
+            "timeout_seconds": _nested_get(config, "api", "timeout_seconds"),
             "api_key": _secret_status(_nested_get(config, "api", "api_key")),
         },
         "llm": {
@@ -95,6 +96,7 @@ def get_redacted_config(config: dict[str, Any]) -> dict[str, Any]:
             "mongodb_url": _secret_status(_nested_get(config, "storage", "mongodb_url")),
             "database": _nested_get(config, "storage", "database"),
             "collection": _nested_get(config, "storage", "collection"),
+            "setup_expiry_days": _nested_get(config, "storage", "setup_expiry_days"),
         },
         "fetch": {
             "videos_per_channel": _nested_get(config, "fetch", "videos_per_channel"),
@@ -102,6 +104,29 @@ def get_redacted_config(config: dict[str, Any]) -> dict[str, Any]:
         "channels": {
             "count": len(channels),
             "handles": [channel.get("handle") or channel.get("title") for channel in channels if isinstance(channel, dict)],
+        },
+        "extraction": {
+            "strategy": _nested_get(config, "extraction", "strategy"),
+            "min_confidence": _nested_get(config, "extraction", "min_confidence"),
+            "require_entry": _nested_get(config, "extraction", "require_entry"),
+            "require_condition": _nested_get(config, "extraction", "require_condition"),
+            "max_setups_per_video": _nested_get(config, "extraction", "max_setups_per_video"),
+        },
+        "review": {
+            "enabled": _nested_get(config, "review", "enabled"),
+            "evidence_window_chars": _nested_get(config, "review", "evidence_window_chars"),
+            "setup_accept_threshold": _nested_get(config, "review", "setup_accept_threshold"),
+            "setup_reject_threshold": _nested_get(config, "review", "setup_reject_threshold"),
+        },
+        "quality": {
+            "require_known_asset": _nested_get(config, "quality", "require_known_asset"),
+        },
+        "focus": {
+            "trade_tickers": _nested_get(config, "focus", "trade_tickers"),
+        },
+        "output": {
+            "export_json": _nested_get(config, "output", "export_json"),
+            "log_level": _nested_get(config, "output", "log_level"),
         },
     }
 
