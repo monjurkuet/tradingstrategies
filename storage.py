@@ -40,14 +40,14 @@ def ensure_indexes(collection: Collection):
         collection.create_index([("expires_at", ASCENDING)])
         collection.create_index([("confidence", DESCENDING)])
         collection.create_index([("quality_gate_passed", ASCENDING)])
-collection.create_index([("judge_verdict", ASCENDING)])
-    # Compound index for actionable query (status + quality_gate_passed + confidence)
-    collection.create_index([
-        ("status", ASCENDING),
-        ("quality_gate_passed", ASCENDING),
-        ("confidence", DESCENDING),
-    ])
-    logger.info("MongoDB indexes ensured")
+        collection.create_index([("judge_verdict", ASCENDING)])
+        # Compound index for actionable query (status + quality_gate_passed + confidence)
+        collection.create_index([
+            ("status", ASCENDING),
+            ("quality_gate_passed", ASCENDING),
+            ("confidence", DESCENDING),
+        ])
+        logger.info("MongoDB indexes ensured")
     except Exception as e:
         logger.warning(f"Index creation warning: {e}")
 
