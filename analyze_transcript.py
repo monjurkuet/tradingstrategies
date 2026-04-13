@@ -17,8 +17,9 @@ from llm_utils import (
     parse_json_object,
 )
 from prompts import build_extraction_prompt, build_merge_prompt
-from quality import apply_requirement_filters, apply_structural_validation
+from quality import apply_requirement_filters
 from review_pipeline import run_review_pipeline
+from validation import apply_structural_validation
 from schema import (
     ExtractionContext,
     ExtractionMetrics,

@@ -18,7 +18,7 @@ from prompts import (
     build_refiner_prompt,
     build_video_reconciler_prompt,
 )
-from quality import apply_requirement_filters, apply_structural_validation, consolidate_setups
+from quality import apply_requirement_filters, consolidate_setups
 from schema import (
     ExtractionMetrics,
     QualityIssue,
@@ -35,6 +35,7 @@ from setup_state import (
     transition_on_review_rejection,
     transition_on_review_unavailable,
 )
+from validation import apply_structural_validation
 
 
 logger = logging.getLogger(__name__)
