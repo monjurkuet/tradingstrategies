@@ -10,6 +10,8 @@ from typing import Any, Optional
 import hashlib
 from pydantic import BaseModel, Field, field_validator
 
+from setup_state import SetupStatus
+
 
 class AssetType(str, Enum):
     CRYPTO = "crypto"
@@ -46,18 +48,6 @@ class StopType(str, Enum):
     MENTAL = "mental"       # Analyst will watch manually
     TRAILING = "trailing"   # Moves with price
     UNKNOWN = "unknown"
-
-
-class SetupStatus(str, Enum):
-    PENDING_REVIEW = "pending_review"   # Freshly extracted, needs human check
-    PENDING = "pending"                 # Approved, engine is watching
-    TRIGGERED = "triggered"             # Price hit the trigger condition
-    ACTIVE = "active"                   # Validated, trade is live
-    HIT_TP = "hit_tp"                   # Take profit reached
-    HIT_SL = "hit_sl"                   # Stop loss hit
-    INVALIDATED = "invalidated"         # Conditions say setup is no longer valid
-    EXPIRED = "expired"                 # Too old, auto-cancelled
-    SKIPPED = "skipped"                 # Low confidence or incomplete, not actioned
 
 
 class AssetInfo(BaseModel):
