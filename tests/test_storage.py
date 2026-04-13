@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime
 from unittest.mock import patch
 
-from schema import AssetInfo, Direction, PriceEntry, ReviewVerdict, SetupStatus, SourceInfo, StopLoss, TakeProfit, TradeSetup
+from schema import AssetInfo, Direction, PriceEntry, ReviewVerdict, SetupStatus, SourceInfo, StopLoss, TakeProfit, Timeframe, TradeSetup
 from storage import (
     expire_old_setups,
     get_pending_setups,
@@ -435,6 +435,189 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(eth_hit_tp["status"], SetupStatus.HIT_TP.value)
         self.assertEqual(eth_hit_tp["status_history"], [])
         self.assertEqual(eth_hit_tp["quality_issues"], [])
+
+class SetupIdCollisionResistanceTests(unittest.TestCase):
+    """Test that TradeSetup._compute_id() is collision-resistant for distinct setups.
+
+    The setup_id must be deterministic (same inputs = same ID) and collision-resistant
+    (different targets/conditions/timeframe = different ID).
+
+    Required fingerprint fields (per plan):
+    - source.video_id
+    - asset.ticker
+    - direction
+    - timeframe
+    - entry (price or normalized zone midpoint)
+    - stop_loss price
+    - targets (sorted by price, concatenated)
+    - trigger_conditions (sorted, concatenated)
+    - validation_conditions (sorted, concatenated)
+    - invalidation_conditions (sorted, concatenated)
+    """
+
+    def make_setup(
+        self,
+        *,
+        video_id: str = "video-123",
+        ticker: str = "BTC",
+        direction: Direction = Direction.LONG,
+        timeframe: Timeframe = Timeframe.SWING,
+        entry_price: float | None = 100000,
+        zone_low: float | None = None,
+        zone_high: float | None = None,
+        targets: list[TakeProfit] | None = None,
+        stop_price: float | None = 95000,
+        trigger_conditions: list[str] | None = None,
+        validation_conditions: list[str] | None = None,
+        invalidation_conditions: list[str] | None = None,
+    ) -> TradeSetup:
+        return TradeSetup(
+            source=SourceInfo(
+                video_id=video_id,
+                video_title=f"Video {video_id}",
+                channel_id="channel-1",
+                channel_title="Test Channel",
+                video_url=f"https://youtube.com/watch?v={video_id}",
+            ),
+            asset=AssetInfo(ticker=ticker),
+            direction=direction,
+            timeframe=timeframe,
+            entry=PriceEntry(price=entry_price, zone_low=zone_low, zone_high=zone_high),
+            targets=targets or [TakeProfit(price=110000, label="TP1")],
+            stop_loss=StopLoss(price=stop_price),
+            trigger_conditions=trigger_conditions or ["break resistance"],
+            validation_conditions=validation_conditions or [],
+            invalidation_conditions=invalidation_conditions or ["lose support"],
+        )
+
+    def test_same_inputs_produce_same_id(self) -> None:
+        """Deterministic: re-creating the same setup yields the same ID."""
+        setup1 = self.make_setup()
+        setup2 = self.make_setup()
+
+        self.assertEqual(setup1.setup_id, setup2.setup_id)
+
+    def test_different_targets_produce_different_ids(self) -> None:
+        """Same video + ticker + direction but different targets = different ID."""
+        setup_fewer_targets = self.make_setup(
+            targets=[TakeProfit(price=110000, label="TP1")],
+        )
+        setup_more_targets = self.make_setup(
+            targets=[
+                TakeProfit(price=110000, label="TP1"),
+                TakeProfit(price=120000, label="TP2"),
+            ],
+        )
+
+        self.assertNotEqual(setup_fewer_targets.setup_id, setup_more_targets.setup_id)
+
+    def test_different_target_prices_produce_different_ids(self) -> None:
+        """Same number of targets but different prices = different ID."""
+        setup_tp1_110k = self.make_setup(
+            targets=[TakeProfit(price=110000, label="TP1")],
+        )
+        setup_tp1_115k = self.make_setup(
+            targets=[TakeProfit(price=115000, label="TP1")],
+        )
+
+        self.assertNotEqual(setup_tp1_110k.setup_id, setup_tp1_115k.setup_id)
+
+    def test_different_stop_loss_produce_different_ids(self) -> None:
+        """Different stop loss prices = different ID."""
+        setup_stop_95k = self.make_setup(stop_price=95000)
+        setup_stop_92k = self.make_setup(stop_price=92000)
+
+        self.assertNotEqual(setup_stop_95k.setup_id, setup_stop_92k.setup_id)
+
+    def test_different_timeframe_produce_different_ids(self) -> None:
+        """Same video + ticker + direction but different timeframe = different ID."""
+        setup_swing = self.make_setup(timeframe=Timeframe.SWING)
+        setup_intraday = self.make_setup(timeframe=Timeframe.INTRADAY)
+
+        self.assertNotEqual(setup_swing.setup_id, setup_intraday.setup_id)
+
+    def test_different_trigger_conditions_produce_different_ids(self) -> None:
+        """Different trigger conditions = different ID."""
+        setup_trigger_a = self.make_setup(trigger_conditions=["break 100k"])
+        setup_trigger_b = self.make_setup(trigger_conditions=["break 105k"])
+
+        self.assertNotEqual(setup_trigger_a.setup_id, setup_trigger_b.setup_id)
+
+    def test_different_validation_conditions_produce_different_ids(self) -> None:
+        """Different validation conditions = different ID."""
+        setup_validation_a = self.make_setup(validation_conditions=["volume spike"])
+        setup_validation_b = self.make_setup(validation_conditions=["RSI confirmation"])
+
+        self.assertNotEqual(setup_validation_a.setup_id, setup_validation_b.setup_id)
+
+    def test_different_invalidation_conditions_produce_different_ids(self) -> None:
+        """Different invalidation conditions = different ID."""
+        setup_invalidation_a = self.make_setup(invalidation_conditions=["lose 95k"])
+        setup_invalidation_b = self.make_setup(invalidation_conditions=["daily close below 94k"])
+
+        self.assertNotEqual(setup_invalidation_a.setup_id, setup_invalidation_b.setup_id)
+
+    def test_entry_zone_uses_normalized_value_in_fingerprint(self) -> None:
+        """Entry zone should be normalized (midpoint) in the fingerprint."""
+        # Zone entry: 99000-101000, midpoint = 100000
+        setup_zone = self.make_setup(
+            entry_price=None,
+            zone_low=99000,
+            zone_high=101000,
+        )
+        # Point entry at the midpoint
+        setup_point = self.make_setup(entry_price=100000)
+
+        # These should have the same ID since zone midpoint = point price
+        self.assertEqual(setup_zone.setup_id, setup_point.setup_id)
+
+    def test_different_zone_midpoints_produce_different_ids(self) -> None:
+        """Different entry zone midpoints = different IDs."""
+        setup_zone_100k = self.make_setup(
+            entry_price=None,
+            zone_low=99000,
+            zone_high=101000,  # midpoint = 100000
+        )
+        setup_zone_102k = self.make_setup(
+            entry_price=None,
+            zone_low=101000,
+            zone_high=103000,  # midpoint = 102000
+        )
+
+        self.assertNotEqual(setup_zone_100k.setup_id, setup_zone_102k.setup_id)
+
+    def test_targets_order_does_not_affect_id(self) -> None:
+        """Targets should be sorted by price before hashing."""
+        setup_ascending = self.make_setup(
+            targets=[
+                TakeProfit(price=110000, label="TP1"),
+                TakeProfit(price=120000, label="TP2"),
+            ],
+        )
+        setup_descending = self.make_setup(
+            targets=[
+                TakeProfit(price=120000, label="TP2"),
+                TakeProfit(price=110000, label="TP1"),
+            ],
+        )
+
+        self.assertEqual(setup_ascending.setup_id, setup_descending.setup_id)
+
+    def test_conditions_order_does_not_affect_id(self) -> None:
+        """Conditions should be sorted before hashing."""
+        setup_ordered = self.make_setup(
+            trigger_conditions=["a", "b", "c"],
+            validation_conditions=["x", "y"],
+            invalidation_conditions=["m", "n"],
+        )
+        setup_reversed = self.make_setup(
+            trigger_conditions=["c", "b", "a"],
+            validation_conditions=["y", "x"],
+            invalidation_conditions=["n", "m"],
+        )
+
+        self.assertEqual(setup_ordered.setup_id, setup_reversed.setup_id)
+
 
 class StorageUsesLifecycleHelpersTests(unittest.TestCase):
     """Test that storage.py uses setup_state lifecycle helpers."""

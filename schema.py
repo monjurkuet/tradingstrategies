@@ -24,29 +24,29 @@ class AssetType(str, Enum):
 class Direction(str, Enum):
     LONG = "long"
     SHORT = "short"
-    WATCH = "watch"       # Analyst is watching, no clear direction yet
+    WATCH = "watch"  # Analyst is watching, no clear direction yet
 
 
 class Timeframe(str, Enum):
-    SCALP = "scalp"         # Minutes
-    INTRADAY = "intraday"   # Hours, same day
-    SWING = "swing"         # Days to weeks
-    POSITION = "position"   # Weeks to months
+    SCALP = "scalp"  # Minutes
+    INTRADAY = "intraday"  # Hours, same day
+    SWING = "swing"  # Days to weeks
+    POSITION = "position"  # Weeks to months
     UNKNOWN = "unknown"
 
 
 class EntryType(str, Enum):
-    LIMIT = "limit"         # Buy/sell at exact price
-    MARKET = "market"       # Buy/sell immediately at market
-    BREAKOUT = "breakout"   # Enter when price breaks a level
-    RETEST = "retest"       # Enter on a pullback to a broken level
+    LIMIT = "limit"  # Buy/sell at exact price
+    MARKET = "market"  # Buy/sell immediately at market
+    BREAKOUT = "breakout"  # Enter when price breaks a level
+    RETEST = "retest"  # Enter on a pullback to a broken level
     UNKNOWN = "unknown"
 
 
 class StopType(str, Enum):
-    HARD = "hard"           # Exact price level
-    MENTAL = "mental"       # Analyst will watch manually
-    TRAILING = "trailing"   # Moves with price
+    HARD = "hard"  # Exact price level
+    MENTAL = "mental"  # Analyst will watch manually
+    TRAILING = "trailing"  # Moves with price
     UNKNOWN = "unknown"
 
 
@@ -57,16 +57,16 @@ class AssetInfo(BaseModel):
 
 
 class PriceEntry(BaseModel):
-    price: Optional[float] = None         # Single exact price
-    zone_low: Optional[float] = None      # Entry zone bottom
-    zone_high: Optional[float] = None     # Entry zone top
+    price: Optional[float] = None  # Single exact price
+    zone_low: Optional[float] = None  # Entry zone bottom
+    zone_high: Optional[float] = None  # Entry zone top
     entry_type: EntryType = EntryType.UNKNOWN
     notes: Optional[str] = None
 
 
 class TakeProfit(BaseModel):
     price: float
-    label: str = "TP1"                    # TP1, TP2, TP3, etc.
+    label: str = "TP1"  # TP1, TP2, TP3, etc.
     partial_exit_pct: Optional[float] = None  # e.g. exit 50% at TP1
 
 
@@ -89,7 +89,7 @@ class StatusHistoryEntry(BaseModel):
     timestamp: datetime
     old_status: SetupStatus
     new_status: SetupStatus
-    changed_by: str = "pipeline"   # "pipeline", "engine", "human"
+    changed_by: str = "pipeline"  # "pipeline", "engine", "human"
     notes: Optional[str] = None
 
 
@@ -172,8 +172,8 @@ class TradeSetup(BaseModel):
     invalidation_conditions: list[str] = Field(default_factory=list)
 
     # Context
-    raw_quote: str = ""         # Exact transcript sentence that sourced this
-    analyst_notes: str = ""     # Any extra commentary from the analyst
+    raw_quote: str = ""  # Exact transcript sentence that sourced this
+    analyst_notes: str = ""  # Any extra commentary from the analyst
 
     # Quality signals
     confidence: int = Field(default=3, ge=1, le=5)
@@ -201,12 +201,53 @@ class TradeSetup(BaseModel):
             self.setup_id = self._compute_id()
 
     def _compute_id(self) -> str:
-        """Deterministic ID so re-running on same video never duplicates setups."""
-        key = f"{self.source.video_id}:{self.asset.ticker}:{self.direction.value}"
-        if self.entry.price:
-            key += f":{self.entry.price}"
-        elif self.entry.zone_low:
-            key += f":{self.entry.zone_low}"
+        """Deterministic ID so re-running on same video never duplicates setups.
+
+        Fingerprint includes:
+        - video_id (source)
+        - ticker (asset)
+        - direction
+        - timeframe
+        - entry (price or zone midpoint)
+        - stop_loss price
+        - targets (sorted by price)
+        - trigger_conditions (sorted)
+        - validation_conditions (sorted)
+        - invalidation_conditions (sorted)
+
+        This ensures distinct setups from the same video get different IDs.
+        """
+        # Normalize entry: use price if available, otherwise zone midpoint
+        if self.entry.price is not None:
+            entry_normalized = self.entry.price
+        elif self.entry.zone_low is not None and self.entry.zone_high is not None:
+            entry_normalized = (self.entry.zone_low + self.entry.zone_high) / 2
+        elif self.entry.zone_low is not None:
+            entry_normalized = self.entry.zone_low
+        else:
+            entry_normalized = 0.0
+
+        # Sort targets by price for deterministic ordering
+        sorted_targets = sorted(self.targets, key=lambda t: t.price)
+        targets_str = ",".join(f"{t.price}" for t in sorted_targets)
+
+        # Sort conditions for deterministic ordering
+        sorted_triggers = sorted(self.trigger_conditions)
+        sorted_validations = sorted(self.validation_conditions)
+        sorted_invalidations = sorted(self.invalidation_conditions)
+
+        key = (
+            f"{self.source.video_id}:"
+            f"{self.asset.ticker}:"
+            f"{self.direction.value}:"
+            f"{self.timeframe.value}:"
+            f"{entry_normalized}:"
+            f"{self.stop_loss.price or 0}:"
+            f"[{targets_str}]:"
+            f"[{','.join(sorted_triggers)}]:"
+            f"[{','.join(sorted_validations)}]:"
+            f"[{','.join(sorted_invalidations)}]"
+        )
         return hashlib.sha256(key.encode()).hexdigest()[:16]
 
     @field_validator("confidence")
