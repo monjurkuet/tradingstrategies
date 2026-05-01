@@ -936,7 +936,7 @@ class AtomicUpsertTests(unittest.TestCase):
 
     def test_uses_single_atomic_upsert_not_find_then_insert(self) -> None:
         """upsert_setup should use a single atomic update_one with upsert=True."""
-        from unittest.mock import MagicMock, call
+        from unittest.mock import MagicMock
 
         collection = MagicMock()
         collection.find_one.return_value = None  # No existing document

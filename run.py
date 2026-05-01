@@ -25,11 +25,15 @@ from pathlib import Path
 
 from analyze_transcript import analyze_all_videos
 from config import ConfigError, format_redacted_config, load_config
-from fetch_videos import fetch_all_channels, fetch_videos_with_transcripts
+from fetch_videos import fetch_all_channels, fetch_videos_with_transcripts, reset_fetch_outcomes, get_fetch_outcomes
+from market_filter import apply_market_filter
+from schema import SetupStatus
 from storage import expire_old_setups, get_stats, skip_out_of_scope_pending_setups, store_results
 
 
-def setup_logging(level: str = "INFO"):
+def setup_logging(level: str | None = "INFO"):
+    if level is None:
+        level = "INFO"
     logging.basicConfig(
         level=getattr(logging, level.upper(), logging.INFO),
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -59,6 +63,7 @@ def export_to_json(results, output_path: str):
 
 
 def run_pipeline(args, config: dict):
+
     extractor_config = config["llm"]["extractor"]
     judge_config = config["llm"]["judge"]
     print("\n" + "="*60)
@@ -70,11 +75,12 @@ def run_pipeline(args, config: dict):
     print(f"  Limit: {config['fetch']['videos_per_channel']} videos per channel")
     print("="*60 + "\n")
 
+    reset_fetch_outcomes()
+
     # ── Phase 1: Fetch videos & transcripts ──────────────────────────────────
     print("[ Phase 1 ] Fetching videos and transcripts...")
 
     if args.channel:
-        # Filter to requested channel
         channels = [
             c for c in config["channels"]
             if c["handle"].lower() == args.channel.lower() or
@@ -101,7 +107,14 @@ def run_pipeline(args, config: dict):
         print("No videos with transcripts found. Exiting.")
         sys.exit(0)
 
-    print(f"  → {len(videos)} videos ready for analysis\n")
+    fetch_outcomes = get_fetch_outcomes()
+    print(f"  → {len(videos)} videos ready for analysis")
+    print(
+        f"  → fetch: {fetch_outcomes.get('transcript_ready', 0)} had transcript, "
+        f"{fetch_outcomes.get('transcribed', 0)} transcribed on-demand, "
+        f"{fetch_outcomes.get('transcription_failed', 0)} transcription failed, "
+        f"{fetch_outcomes.get('no_transcript', 0)} no transcript\n"
+    )
 
     # ── Phase 2: LLM analysis ─────────────────────────────────────────────────
     print("[ Phase 2 ] Analyzing transcripts with LLM...")
@@ -110,6 +123,21 @@ def run_pipeline(args, config: dict):
     total_setups = sum(len(r.setups) for r in results)
     actionable = sum(r.metrics.actionable_setup_count for r in results)
     print(f"  → {total_setups} setups extracted, {actionable} actionable\n")
+
+    print("[ Phase 2.5 ] Filtering played-out/stale setups with market data...")
+    try:
+        market_counts = apply_market_filter(results, config)
+        print(
+            "  → "
+            f"{market_counts['market_filtered_total']} setups filtered "
+            f"({market_counts['market_filtered_hit_tp']} hit_tp, "
+            f"{market_counts['market_filtered_invalidated']} invalidated, "
+            f"{market_counts['market_filtered_expired']} expired, "
+            f"{market_counts['market_filtered_entry_missed']} entry_missed), "
+            f"{market_counts['market_filter_failures']} lookup failures\n"
+        )
+    except Exception as exc:
+        print(f"WARNING: Phase 2.5 market filter failed: {exc}\n")
 
     if args.dry_run:
         print("[ DRY RUN ] Skipping storage and expiry.\n")
@@ -124,22 +152,31 @@ def run_pipeline(args, config: dict):
     print(f"  → inserted: {counts['inserted']}, updated: {counts['updated']}, errors: {counts['errors']}\n")
 
     print("[ Phase 3.5 ] Enforcing trade scope...")
-    scope_skipped = skip_out_of_scope_pending_setups(config)
-    print(f"  → {scope_skipped} out-of-scope pending setups skipped\n")
+    try:
+        scope_skipped = skip_out_of_scope_pending_setups(config)
+        print(f"  → {scope_skipped} out-of-scope pending setups skipped\n")
+    except Exception as exc:
+        print(f"WARNING: Phase 3.5 trade scope enforcement failed: {exc}\n")
 
     # ── Phase 4: Expire old setups ────────────────────────────────────────────
     print("[ Phase 4 ] Expiring stale setups...")
-    expired = expire_old_setups(config)
-    print(f"  → {expired} setups expired\n")
+    try:
+        expired = expire_old_setups(config)
+        print(f"  → {expired} setups expired\n")
+    except Exception as exc:
+        print(f"WARNING: Phase 4 stale-setup expiry failed: {exc}\n")
 
     # ── Summary ───────────────────────────────────────────────────────────────
     _print_summary(results, config)
 
-    stats = get_stats(config)
-    print(f"\nDatabase totals:")
-    print(f"  Total setups: {stats['total']}")
-    for status, count in stats["by_status"].items():
-        print(f"  {status}: {count}")
+    try:
+        stats = get_stats(config)
+        print("\nDatabase totals:")
+        print(f"  Total setups: {stats['total']}")
+        for status, count in stats["by_status"].items():
+            print(f"  {status}: {count}")
+    except Exception as exc:
+        print(f"WARNING: Database stats retrieval failed: {exc}")
 
     if args.export:
         export_to_json(results, config["output"]["export_path"])
@@ -148,10 +185,38 @@ def run_pipeline(args, config: dict):
 
 
 def _print_summary(results, config: dict):
+    from collections import Counter
+
     print("\n── Extraction Summary ──────────────────────────────────")
     min_confidence = config["extraction"].get("min_confidence", 2)
     require_entry = config["extraction"].get("require_entry", True)
     require_condition = config["extraction"].get("require_condition", True)
+
+    all_issue_codes: Counter[str] = Counter()
+    deterministic_drops = 0
+    review_rejects = 0
+    review_failures = 0
+    paths: Counter[str] = Counter()
+
+    for result in results:
+        if result.metrics.extraction_path:
+            paths[result.metrics.extraction_path] += 1
+
+        for setup in result.setups:
+            for issue in setup.quality_issues:
+                code = getattr(issue, "code", None) or (issue.get("code") if isinstance(issue, dict) else None)
+                if code:
+                    all_issue_codes[code] += 1
+            verdict = getattr(setup, "judge_verdict", None)
+            judge_verdict = verdict.value if hasattr(verdict, "value") else str(verdict or "")
+            status = setup.status.value if hasattr(setup.status, "value") else str(setup.status)
+            if status == SetupStatus.SKIPPED.value:
+                if judge_verdict in ("reject",):
+                    review_rejects += 1
+                elif judge_verdict in ("unavailable", "review_unavailable"):
+                    review_failures += 1
+                else:
+                    deterministic_drops += 1
 
     for result in results:
         if not result.setups:
@@ -187,17 +252,28 @@ def _print_summary(results, config: dict):
                 f"reconciler_drop={result.metrics.video_reconciler_drop_count}, "
                 f"failures={result.metrics.review_failure_count}"
             )
-        for setup in actionable[:5]:  # Show top 5 per video
-            entry_str = (
-                f"@ ${setup.entry.price:,.0f}" if setup.entry.price
-                else f"zone ${setup.entry.zone_low:,.0f}–${setup.entry.zone_high:,.0f}"
-                if setup.entry.zone_low else "no price"
-            )
+        for setup in actionable[:5]:
+            if setup.entry.price:
+                entry_str = f"@ ${setup.entry.price:,.0f}"
+            elif setup.entry.zone_low and setup.entry.zone_high:
+                entry_str = f"zone ${setup.entry.zone_low:,.0f}–${setup.entry.zone_high:,.0f}"
+            else:
+                entry_str = "no price"
             tps = ", ".join(f"${t.price:,.0f}" for t in setup.targets[:2])
             sl = f"${setup.stop_loss.price:,.0f}" if setup.stop_loss.price else "no SL"
-            print(f"    • {setup.asset.ticker} {setup.direction.value.upper()} {entry_str} | TP: {tps or 'none'} | SL: {sl} | conf: {setup.confidence}/5")
+            print(f" • {setup.asset.ticker} {setup.direction.value.upper()} {entry_str} | TP: {tps or 'none'} | SL: {sl} | conf: {setup.confidence}/5")
         if len(actionable) > 5:
-            print(f"    ... and {len(actionable)-5} more")
+            print(f" ... and {len(actionable)-5} more")
+
+    print(f"  Extraction paths used: {dict(paths)}")
+    print(
+        f"  Skip breakdown: {deterministic_drops} deterministic, "
+        f"{review_rejects} review rejected, {review_failures} review unavailable"
+    )
+    if all_issue_codes:
+        print("  Top skip/reject reasons:")
+        for code, count in all_issue_codes.most_common(8):
+            print(f"    {code}: {count}")
     print("────────────────────────────────────────────────────────\n")
 
 
@@ -206,12 +282,11 @@ def main():
     parser.add_argument("--config", default=None, help="Path to pipeline.yaml")
     parser.add_argument("--channel", default=None, help="Only process one channel (by handle or title)")
     parser.add_argument("--dry-run", action="store_true", help="Skip storage, just print results")
-    parser.add_argument("--export", action="store_true", help="Export results to JSON file")
+    parser.add_argument("--export", default=None, action="store_true",
+                        help="Export results to JSON file (default: from output.export_json in config)")
     parser.add_argument("--check-config", action="store_true", help="Validate resolved config and exit")
-    parser.add_argument("--log-level", default="INFO", help="Logging level (DEBUG, INFO, WARNING)")
+    parser.add_argument("--log-level", default=None, help="Logging level (DEBUG, INFO, WARNING)")
     args = parser.parse_args()
-
-    setup_logging(args.log_level)
 
     try:
         config = load_config(args.config)
@@ -219,10 +294,18 @@ def main():
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 1
 
+    config_log_level = config.get("output", {}).get("log_level", "INFO") if isinstance(config.get("output"), dict) else "INFO"
+    effective_log_level = args.log_level or config_log_level
+    setup_logging(effective_log_level)
+
     if args.check_config:
         print("Resolved configuration:")
         print(format_redacted_config(config))
         return 0
+
+    export_config = config.get("output", {})
+    should_export = args.export if args.export is not None else bool(export_config.get("export_json", True) if isinstance(export_config, dict) else True)
+    args.export = should_export
 
     run_pipeline(args, config)
     return 0

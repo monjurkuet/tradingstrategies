@@ -52,10 +52,18 @@ def apply_requirement_filters(
         setup.status = SetupStatus.SKIPPED
         return True
 
-    if require_entry and not _has_entry(setup):
+    if require_entry and not _is_conditional_setup(setup) and not _has_entry(setup):
         setup.quality_issues.append(QualityIssue(
             code="missing_entry",
             message="Setup is missing an entry price or entry zone.",
+        ))
+        setup.status = SetupStatus.SKIPPED
+        return True
+
+    if _is_conditional_setup(setup) and not _has_trigger_conditions(setup):
+        setup.quality_issues.append(QualityIssue(
+            code="missing_trigger_condition",
+            message="Conditional setups must include at least one explicit trigger condition.",
         ))
         setup.status = SetupStatus.SKIPPED
         return True
@@ -79,6 +87,16 @@ def _has_entry(setup: TradeSetup) -> bool:
 
 def _has_conditions(setup: TradeSetup) -> bool:
     return bool(setup.trigger_conditions or setup.invalidation_conditions)
+
+
+
+def _has_trigger_conditions(setup: TradeSetup) -> bool:
+    return bool(setup.trigger_conditions)
+
+
+
+def _is_conditional_setup(setup: TradeSetup) -> bool:
+    return str(setup.setup_type).lower() == "conditional"
 
 
 def _is_unknown_asset(setup: TradeSetup) -> bool:

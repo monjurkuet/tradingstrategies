@@ -1,0 +1,99 @@
+api:
+  youtube_base_url: https://api.datasolved.org/youtube
+  timeout_seconds: 30
+llm:
+  max_tokens: 4096
+  temperature: 0.1
+  request_timeout: 120
+  extractor:
+    base_url: https://llm.datasolved.org
+    model: gemini-2.5-flash-lite
+  judge:
+    base_url: https://llm.datasolved.org
+    model: gemini-3.1-flash-lite-preview
+    temperature: 0.0
+    max_tokens: 2048
+  refiner:
+    base_url: https://llm.datasolved.org
+    model: gemini-3-flash-preview
+    temperature: 0.0
+    max_tokens: 4096
+  arbiter:
+    base_url: https://llm.datasolved.org
+    model: gemini-3-flash-preview
+    temperature: 0.0
+    max_tokens: 2048
+extraction:
+  strategy: single_call_first
+  single_call_max_chars: 500000
+  chunk_size_chars: 500000
+  chunk_overlap_chars: 500
+  min_confidence: 2
+  require_entry: true
+  require_condition: true
+  max_setups_per_video: 20
+  pathological_max_setups_per_video: 100
+focus:
+  trade_tickers:
+  - BTC
+  ticker_aliases:
+    BTC:
+    - BTC
+    - XBT
+    - BTCUSD
+    - XBTUSD
+    - BTCUSDT
+    - BITCOIN
+    - WBTC
+quality:
+  max_zone_width_pct: 0.35
+  max_level_ratio: 8.0
+  dedup_entry_tolerance_pct: 0.01
+  dedup_condition_token_overlap: 0.6
+  require_known_asset: true
+  asset_price_bounds:
+    BTC:
+      min: 1000
+      max: 1500000
+    ETH:
+      min: 10
+      max: 100000
+    XRP:
+      min: 0.01
+      max: 100
+    SPY:
+      min: 10
+      max: 2000
+    QQQ:
+      min: 10
+      max: 2000
+    GLD:
+      min: 10
+      max: 10000
+review:
+  enabled: true
+  judge_required_for_actionable: true
+  max_refine_rounds: 1
+  evidence_window_chars: 1200
+  setup_accept_threshold: 0.85
+  setup_reject_threshold: 0.65
+  min_actionability_completeness: 0.75
+  fail_mode: non_actionable_on_review_failure
+  video_reconciler_enabled: true
+channels:
+- channel_id: UCnwxzpFzZNtLH8NgTeAROFA
+  handle: ECKrown
+  title: Krown
+- channel_id: UCHOP_YfwdMk5hpxbugzC1wA
+  handle: ChartChampions
+  title: Chart Champions
+fetch:
+  videos_per_channel: 2
+storage:
+  database: trading-signals
+  collection: trade_setups_e2e_krown_1776116680
+  setup_expiry_days: 30
+output:
+  export_json: true
+  export_path: ./output/e2e-krown.json
+  log_level: INFO

@@ -11,6 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from validation import DEFAULT_ASSET_PRICE_BOUNDS
+
 
 BUCKET_ORDER = (
     "clear_accept",
@@ -26,17 +28,8 @@ BUCKET_DESCRIPTIONS = {
     "revise_case": "Fixable candidates that should be improved or downgraded rather than blindly accepted/rejected.",
 }
 
-PRICE_BOUNDS = {
-    "BTC": (1000.0, 1_500_000.0),
-    "ETH": (10.0, 100_000.0),
-    "XRP": (0.01, 100.0),
-    "SPY": (10.0, 2_000.0),
-    "QQQ": (10.0, 2_000.0),
-    "GLD": (10.0, 1_000.0),
-    "SLV": (1.0, 200.0),
-    "SILVER": (1.0, 200.0),
-    "GOLD": (10.0, 10_000.0),
-}
+# Use shared price bounds from validation module
+PRICE_BOUNDS = {ticker: (bounds["min"], bounds["max"]) for ticker, bounds in DEFAULT_ASSET_PRICE_BOUNDS.items()}
 
 DUPLICATE_CODES = {
     "video_reconciler_dropped",

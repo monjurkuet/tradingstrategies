@@ -5,6 +5,7 @@ Shared conversion helpers from raw LLM JSON into TradeSetup models.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import re
 from typing import Optional
 
 from asset_scope import normalize_ticker_symbol
@@ -55,6 +56,9 @@ def build_trade_setup(raw: dict, source: SourceInfo, config: dict) -> TradeSetup
     except ValueError:
         timeframe = Timeframe.UNKNOWN
 
+    setup_type_raw = str(raw.get("setup_type", "immediate")).strip().lower()
+    setup_type = "conditional" if setup_type_raw == "conditional" else "immediate"
+
     entry_raw = raw.get("entry", {})
     if not isinstance(entry_raw, dict):
         entry_raw = {}
@@ -65,10 +69,15 @@ def build_trade_setup(raw: dict, source: SourceInfo, config: dict) -> TradeSetup
     except ValueError:
         entry_type = EntryType.UNKNOWN
 
+    zone_low = safe_float(entry_raw.get("zone_low"))
+    zone_high = safe_float(entry_raw.get("zone_high"))
+    if zone_low is not None and zone_high is not None and zone_low > zone_high:
+        zone_low, zone_high = zone_high, zone_low
+
     entry = PriceEntry(
         price=safe_float(entry_raw.get("price")),
-        zone_low=safe_float(entry_raw.get("zone_low")),
-        zone_high=safe_float(entry_raw.get("zone_high")),
+        zone_low=zone_low,
+        zone_high=zone_high,
         entry_type=entry_type,
         notes=entry_raw.get("notes", ""),
     )
@@ -114,6 +123,7 @@ def build_trade_setup(raw: dict, source: SourceInfo, config: dict) -> TradeSetup
         asset=asset,
         direction=direction,
         timeframe=timeframe,
+        setup_type=setup_type,
         entry=entry,
         targets=targets,
         stop_loss=stop_loss,
@@ -130,14 +140,41 @@ def build_trade_setup(raw: dict, source: SourceInfo, config: dict) -> TradeSetup
 
 
 def safe_float(val) -> Optional[float]:
-    """Convert value to float, return None on failure."""
+    """Convert value to float, supporting shorthand k/m suffixes."""
     if val is None:
         return None
-    try:
+    if isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
         number = float(val)
         return number if number > 0 else None
+    if isinstance(val, str):
+        text = val.strip().replace("$", "").replace(" ", "")
+        if not text:
+            return None
+
+        multiplier = 1.0
+        if text[-1] in {"k", "K", "m", "M"}:
+            suffix = text[-1].lower()
+            text = text[:-1]
+            multiplier = 1_000.0 if suffix == "k" else 1_000_000.0
+
+        if "," in text:
+            if not re.fullmatch(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?", text):
+                return None
+            text = text.replace(",", "")
+
+        try:
+            number = float(text) * multiplier
+        except ValueError:
+            return None
+        return number if number > 0 else None
+
+    try:
+        number = float(val)
     except (TypeError, ValueError):
         return None
+    return number if number > 0 else None
 
 
 def safe_int(val, default: int = 0) -> int:

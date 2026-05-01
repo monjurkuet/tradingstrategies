@@ -4,47 +4,47 @@ api:
 
 llm:
   max_tokens: 4096
-  temperature: 0.1        # Low temperature = more deterministic extraction
+  temperature: 0.1
   request_timeout: 120
   extractor:
     base_url: "https://llm.datasolved.org"
     model: "gemini-2.5-flash-lite"
   judge:
     base_url: "https://llm.datasolved.org"
-    model: "gemini-3.1-flash-lite-preview"   # Override with a stronger/separate judge model when available
+    model: "gemini-3.1-flash-lite-preview"
     temperature: 0.0
     max_tokens: 2048
   refiner:
     base_url: "https://llm.datasolved.org"
-    model: "gemini-3-flash-preview"   # Override with a stronger/separate refiner model when available
+    model: "gemini-3-flash-preview"
     temperature: 0.0
     max_tokens: 4096
   arbiter:
     base_url: "https://llm.datasolved.org"
-    model: "gemini-3-flash-preview"   # Override with a separate arbiter model when available
+    model: "gemini-3-flash-preview"
     temperature: 0.0
     max_tokens: 2048
 
 extraction:
-  strategy: "single_call_first"  # Prefer one request, fall back to chunking if needed
-  single_call_max_chars: 500000  # Conservative cap for single-call Gemini requests
-  chunk_size_chars: 500000  # Fallback chunk size sent to the LLM when chunking is needed
-  chunk_overlap_chars: 500 # Overlap between chunks to avoid missing setups
-  min_confidence: 2        # 1-5, skip setups below this threshold
-  require_entry: true      # Discard setups with no entry price or zone
-  require_condition: true  # Discard setups with no trigger or invalidation
-  max_setups_per_video: 20 # Sanity cap — more than this usually means hallucination
-  pathological_max_setups_per_video: 100 # Only cap before review if the extractor returns something absurd
+  strategy: "single_call_first"
+  single_call_max_chars: 500000
+  chunk_size_chars: 500000
+  chunk_overlap_chars: 500
+  min_confidence: 2
+  require_entry: true
+  require_condition: true
+  max_setups_per_video: 20
+  pathological_max_setups_per_video: 100
 
 focus:
-  trade_tickers: ["BTC"]   # Only Bitcoin trade setups should survive as standalone trades
+  trade_tickers: ["BTC"]
   ticker_aliases:
     BTC: ["BTC", "XBT", "BTCUSD", "XBTUSD", "BTCUSDT", "BITCOIN", "WBTC"]
 
 quality:
-  max_zone_width_pct: 0.35          # Reject zones that are implausibly wide for one setup
-  max_level_ratio: 8.0              # Reject setups that mix obviously different price scales
-  dedup_entry_tolerance_pct: 0.01   # Collapse repeated mentions of the same level within 1%
+  max_zone_width_pct: 0.35
+  max_level_ratio: 8.0
+  dedup_entry_tolerance_pct: 0.01
   dedup_condition_token_overlap: 0.6
   require_known_asset: true
   asset_price_bounds:
@@ -87,12 +87,12 @@ channels:
     title: "Chart Champions"
 
 fetch:
-  videos_per_channel: 5
+  videos_per_channel: 20
 
 storage:
   database: "trading-signals"
   collection: "trade_setups"
-  setup_expiry_days: 30   # Auto-invalidate setups older than this
+  setup_expiry_days: 30
 
 output:
   export_json: true

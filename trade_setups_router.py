@@ -5,7 +5,7 @@ Usage in main.py:
     app.include_router(trade_setups_router)
 """
 
-from datetime import datetime
+from datetime import datetime  # noqa: F401 — required by test patches, not used in router logic
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query

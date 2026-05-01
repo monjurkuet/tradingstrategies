@@ -19,10 +19,20 @@ RULES — follow these strictly:
 5. Confidence scale: 1=very vague, 2=partial, 3=reasonable, 4=clear, 5=fully specified with entry+SL+TP+conditions.
 6. Separate TRIGGER (what makes you enter) from VALIDATION (confirms entry is right) from INVALIDATION (makes the setup void).
 7. If a number is ambiguous or lacks clear trade context, do NOT infer what it means. Omit that field or skip the setup.
-8. Do NOT extract educational explanation, macro commentary, market color, or speculation as a trade setup.
-9. If the analyst repeats the same trade idea several times, return ONE setup with the best-supported fields instead of multiple duplicates.
-10. Do NOT hallucinate prices, levels, or conditions that are not in the transcript.
-11. Return ONLY valid JSON — no prose, no markdown code blocks, no explanation.
+8. Do NOT extract educational explanation, tutorial/demo/framework content, macro commentary, market color, or speculation as a trade setup.
+   - REJECT videos from "TA 101" or educational series - these are lessons, not actionable trades
+   - REJECT generic strategy rules like "how to trade opening range breakouts" unless anchored to current market levels
+   - REJECT example trades used for teaching purposes
+9. Do NOT extract historical recap of a trade already taken, a plan attributed to weeks earlier / a prior video, or existing-position narration unless the speaker gives a NEW add, re-entry, or fresh invalidation/management decision in this video.
+   - WATCH FOR PAST TENSE: "I followed my plan", "it worked perfectly", "I took the trade at..." = REJECT
+   - "I'm already long from..." = existing position, NOT a fresh setup unless new add/re-entry given
+   - Victory laps and retrospective recaps are NOT fresh setups
+10. For BTC scope, do NOT convert generic strategy rules into BTC setups unless the quote or local context explicitly anchors the idea to Bitcoin.
+    - If video discusses "NQ" or "Nasdaq" or generic examples, do NOT hallucinate BTC
+    - Check that the asset mentioned in transcript matches the scope
+11. If the analyst repeats the same trade idea several times, return ONE setup with the best-supported fields instead of multiple duplicates.
+12. Do NOT hallucinate prices, levels, or conditions that are not in the transcript.
+13. Return ONLY valid JSON — no prose, no markdown code blocks, no explanation.
 
 COMMON TRADING TERMS YOU'LL ENCOUNTER:
 - "Long/buy/bullish/go long" = direction: long
@@ -36,51 +46,71 @@ COMMON TRADING TERMS YOU'LL ENCOUNTER:
 - "Daily close/4H close/weekly close" = validation condition
 """
 
-TRADE_EXTRACTION_SCHEMA = """
-You must return a JSON object with this exact structure:
+TRADE_EXTRACTION_SCHEMA = """You must return a JSON object with this exact structure:
 
 {
-  "setups": [
-    {
-      "ticker": "BTC",
-      "asset_type": "crypto",   // crypto | stock | forex | commodity | unknown
-      "direction": "long",      // long | short | watch
-      "timeframe": "swing",     // scalp | intraday | swing | position | unknown
-      "entry": {
-        "price": 95000,         // null if not stated
-        "zone_low": null,       // null if not stated
-        "zone_high": null,      // null if not stated
-        "entry_type": "limit",  // limit | market | breakout | retest | unknown
-        "notes": ""
-      },
-      "targets": [
-        {"price": 105000, "label": "TP1"},
-        {"price": 115000, "label": "TP2"}
-      ],
-      "stop_loss": {
-        "price": 90000,         // null if not stated
-        "stop_type": "hard",    // hard | mental | trailing | unknown
-        "notes": ""
-      },
-      "trigger_conditions": [
-        "Daily candle closes above $95,000",
-        "Volume exceeds 30-day average"
-      ],
-      "validation_conditions": [
-        "RSI on daily not overbought",
-        "Bitcoin dominance declining"
-      ],
-      "invalidation_conditions": [
-        "Price drops below $88,000 on a daily close",
-        "4H candle closes below the 200 EMA"
-      ],
-      "confidence": 4,
-      "raw_quote": "I'm looking to get long Bitcoin if we get a daily close above 95k, targeting 105 and 115, with a stop below 90k.",
-      "analyst_notes": "Analyst also mentioned this is a high-conviction setup for Q2."
-    }
+ "setups": [
+  {
+  "ticker": "BTC",
+  "asset_type": "crypto", // crypto | stock | forex | commodity | unknown
+  "direction": "long", // long | short | watch
+  "timeframe": "swing", // scalp | intraday | swing | position | unknown
+  "setup_type": "immediate", // immediate | conditional -- USE CONDITIONAL IF TRIGGER CONDITIONS MUST BE MET FIRST
+  "entry": {
+   "price": 95000, // null if not stated
+   "zone_low": null, // null if not stated
+   "zone_high": null, // null if not stated
+   "entry_type": "limit", // limit | market | breakout | retest | unknown
+   "notes": ""
+  },
+  "targets": [
+   {"price": 105000, "label": "TP1"},
+   {"price": 115000, "label": "TP2"}
   ],
-  "extraction_notes": "Found 2 setups. Video focuses mainly on BTC and ETH."
+  "stop_loss": {
+   "price": 90000, // null if not stated
+   "stop_type": "hard", // hard | mental | trailing | unknown
+   "notes": ""
+  },
+  "trigger_conditions": [
+   "Daily candle closes above $95,000",
+   "Volume exceeds 30-day average"
+  ],
+  "validation_conditions": [
+   "RSI on daily not overbought",
+   "Bitcoin dominance declining"
+  ],
+  "invalidation_conditions": [
+   "Price drops below $88,000 on a daily close",
+   "4H candle closes below the 200 EMA"
+  ],
+  "confidence": 4,
+  "raw_quote": "I'm looking to get long Bitcoin if we get a daily close above 95k, targeting 105 and 115, with a stop below 90k.",
+  "analyst_notes": "Analyst also mentioned this is a high-conviction setup for Q2."
+  }
+ ],
+ "extraction_notes": "Found 2 setups. Video focuses mainly on BTC and ETH."
 }
+
+SETUP TYPE GUIDANCE:
+- Use "immediate" when the analyst is recommending entry now or at a specific price level
+- Use "conditional" when the analyst describes a setup that REQUIRES a trigger condition first
+- Examples of conditional: "If we break above $76k, I'm looking for longs", "Waiting for a retest of $70k before entering"
+- Even if an analyst says "I wouldn't buy here", if they give specific triggers for when they WOULD buy, use "conditional"
+- Do NOT turn tutorial/example rules into conditional setups just because they describe a repeatable framework
+- Do NOT turn an already taken trade or a recap from weeks earlier into a fresh conditional setup unless the speaker gives a new add/re-entry/management decision now
+
+NEGATIVE EXAMPLES — do NOT extract these as trade setups:
+- "Would I buy today? No." → skip entirely, this is a disclaimer
+- "it's not there just yet" → skip, monitoring commentary, not a setup
+- "I am not in a short from this zone" → skip, position statement, not a fresh setup
+- "Here is how to trade an opening range breakout with VWAP" → reject as tutorial/TA-101
+- "I followed my plan and it worked perfectly" → reject as past-tense recap
+- "We took this trade last week and hit TP1" → reject as historical recap
+- "I'm already long from the lows" → existing position, NOT a fresh setup unless new add given
+- "If this breaks down, I would sell" without concrete entry/SL/TP → skip as vague speculation
+- Any mention of price levels that are clearly historical context for past trades → skip
+- Multiple repeated mentions of the same idea → return ONE setup, not many duplicates
 """
 
 
@@ -124,7 +154,7 @@ You will receive multiple lists of trade setups extracted from different chunks 
 Your job is to merge them into a single clean list, removing true duplicates while keeping distinct setups.
 
 Two setups are duplicates if they describe the SAME trade on the SAME asset in the SAME direction at the SAME entry level.
-If two setups for the same asset have different entry prices or different conditions, keep BOTH — they are distinct setups.
+If two setups for the same asset have different entry prices or different conditions, keep BOTH - they are distinct setups.
 Return only valid JSON in the same format as the input."""
 
 
@@ -140,10 +170,47 @@ def build_merge_prompt(chunk_results: list[dict]) -> list[dict]:
 REVIEW_RUBRIC = """
 Evaluate the setup using these criteria. Each score must be a float from 0.0 to 1.0.
 - evidence_alignment: Does the cited quote and evidence excerpt directly support the extracted setup?
-- commentary_vs_setup: Is this an explicit trade setup rather than general commentary, education, or speculation?
+- commentary_vs_setup: Is this a fresh current-video trade decision / monitoring condition rather than general commentary, education, a tutorial/demo/framework example, historical recap, or existing-position narration?
 - trade_structure: Are direction, entry, stop, targets, and conditions internally coherent?
 - price_plausibility: Are the prices and scales plausible for the cited asset in context?
 - actionability_completeness: Is there enough explicit detail for this to be treated as a useful setup?
+
+CONDITIONAL SETUPS:
+A conditional setup is one where the analyst provides clear trigger conditions but is NOT recommending immediate entry.
+These are valuable for monitoring and should be accepted as "conditional_accept" if ALL of the following are true:
+1. The trigger_conditions are explicit and specific (e.g., "daily close above $76k", "break above resistance at $85k")
+2. The analyst is describing what they would do IF a condition is met, not what they are doing now
+3. The setup has coherent structure: clear asset, direction, and at least some price context
+4. The analyst is NOT just speculating vaguely ("maybe it goes up") but giving specific actionable triggers
+5. The setup is anchored to the asset in the evidence and is presented as a fresh current-video condition, not a reusable framework or prior-plan recap
+6. STOP LOSS IS PRESENT. A setup without a stop loss price cannot be managed by a trading engine and is NOT actionable, even if it has trigger conditions. Mark as "reject" if stop_loss.price is missing or null.
+
+STOP LOSS REQUIREMENTS:
+- Every setup, including conditional ones, MUST have a stop_loss.price to be actionable.
+- "I would use a mental stop" is not sufficient — the stop loss must have an explicit numeric price.
+- If the analyst describes entry and targets but does not mention a stop loss, mark as "reject".
+- The only exception is if the analyst explicitly says "I have no stop loss" or the transcript shows the analyst is watching without a defined risk level.
+
+Examples of valid conditional setups:
+- "If Bitcoin closes a weekly candle above $76k, I'll be looking for longs toward $85k with a stop at $72k" -> conditional_accept
+- "I'm waiting for a break above $85k with volume before considering longs, stop below $83k" -> conditional_accept
+- "The next opportunity would be a retest of $70.5k support, stop at $69k" -> conditional_accept (if already positioned)
+
+Examples of setups to REJECT (missing stop loss):
+- "If Bitcoin closes above $76k, I'm looking for longs toward $85k" (no stop mentioned) -> reject
+- "I'm watching $70k as a potential buy zone, would look long" (no stop) -> reject
+- Any setup where entry is defined but stop loss is null or "unknown" -> reject
+
+Examples of invalid commentary to reject:
+- "I think Bitcoin might go up eventually" -> reject (no specific trigger)
+- "The support zone is around $70k" -> reject (no trade structure, just observation)
+- "I'm already long from the lows so I wouldn't buy here" -> reject if no trigger given for new entries
+- "I followed the plan from a few weeks earlier and already took the trade" -> reject unless a new add/re-entry is given now
+- "Here is how to trade an opening-range breakout with VWAP" -> reject as tutorial/framework content
+- "This options position makes money between 63k and 73.4k" -> reject as existing-position payoff math, not a fresh setup
+- "I followed my plan and it worked perfectly" -> reject as past-tense victory lap
+- "We took this trade last week and hit TP1" -> reject as historical recap
+- "This is part of my TA 101 series" -> reject as educational content
 """
 
 
@@ -155,7 +222,11 @@ def build_judge_prompt(evidence_packet: dict, setup_payload: dict) -> list[dict]
             "content": (
                 "You are a strict trade-extraction reviewer. "
                 "Judge only what is explicitly supported by the provided transcript evidence. "
-                "Do not trust the setup JSON unless the evidence supports it."
+                "Do not trust the setup JSON unless the evidence supports it. "
+                "Reject tutorial/framework examples, already-open position commentary, prior-plan recaps from weeks earlier, "
+                "and existing-position payoff math unless the evidence gives a fresh current-video trade decision. "
+                "IMPORTANT: Conditional setups (with explicit trigger conditions but no immediate entry) "
+                "should receive 'conditional_accept' verdict, not 'reject'. These are valuable for monitoring."
             ),
         },
         {
@@ -164,12 +235,13 @@ def build_judge_prompt(evidence_packet: dict, setup_payload: dict) -> list[dict]
                 f"{REVIEW_RUBRIC}\n\n"
                 "Return a JSON object with this exact structure:\n"
                 "{\n"
-                '  "verdict": "accept | revise | reject",\n'
+                '  "verdict": "accept | revise | reject | conditional_accept",\n'
                 '  "overall_score": 0.0,\n'
                 '  "assessments": [\n'
                 '    {"criterion": "evidence_alignment", "score": 0.0, "rationale": ""}\n'
                 "  ],\n"
                 '  "issue_codes": ["..."],\n'
+                '  "setup_type": "immediate | conditional",\n'
                 '  "summary": ""\n'
                 "}\n\n"
                 f"EVIDENCE PACKET:\n{json.dumps(evidence_packet, indent=2)}\n\n"
@@ -249,7 +321,8 @@ def build_video_reconciler_prompt(video_context: dict, setup_payloads: list[dict
             "role": "system",
             "content": (
                 "You reconcile reviewed trade setups from one video. "
-                "Drop commentary-derived leftovers, conflicting duplicates, and repeated mentions of the same trade idea."
+                "Drop commentary-derived leftovers, conflicting duplicates, and repeated mentions of the same trade idea. "
+                "Keep different trigger families when they imply different viewer actions, such as a support-retest setup versus a breakout-backtest continuation setup."
             ),
         },
         {

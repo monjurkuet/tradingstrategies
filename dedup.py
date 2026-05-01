@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from schema import Direction, QualityIssue, SetupStatus, Timeframe, TradeSetup
+from schema import QualityIssue, SetupStatus, Timeframe, TradeSetup
 
 
 def consolidate_setups(setups: list[TradeSetup], config: dict) -> tuple[list[TradeSetup], int]:

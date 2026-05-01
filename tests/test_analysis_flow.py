@@ -6,7 +6,7 @@ import unittest
 
 from analyze_transcript import analyze_transcript, parse_llm_response
 from fetch_videos import VideoWithTranscript
-from schema import ReviewVerdict, SourceInfo, SetupStatus, TradeSetup
+from schema import ReviewVerdict, SourceInfo, SetupStatus
 from setup_parser import build_trade_setup
 
 
@@ -415,6 +415,33 @@ class AnalysisFlowTests(unittest.TestCase):
         self.assertIsNone(setups[0].entry.zone_high)
         self.assertEqual(metrics.actionable_setup_count, 1)
 
+
+    def test_k_shorthand_prices_are_normalized_and_entry_zone_sorted(self) -> None:
+        """Test that 'k' shorthand prices are normalized and entry zone is sorted."""
+        config = make_config()
+        raw_setup = make_setup("BTC")
+        raw_setup["entry"]["price"] = None
+        raw_setup["entry"]["zone_low"] = "66k"
+        raw_setup["entry"]["zone_high"] = "64.5k"
+        raw_setup["stop_loss"]["price"] = 60000  # Stop loss below entry zone
+        raw_setup["raw_quote"] = "Previous Bitcoin long trade zone from 66k to 64.5k."
+
+        setups, metrics = parse_llm_response(
+            make_response([raw_setup]),
+            "video-123",
+            make_source(),
+            "Bitcoin support held in the 66k to 64.5k zone.",
+            config,
+            make_llm_bundle(),
+            extraction_path="single_call",
+        )
+
+        self.assertEqual(len(setups), 1)
+        # Zone low/high should be sorted (lower first)
+        self.assertEqual(setups[0].entry.zone_low, 64500.0)
+        self.assertEqual(setups[0].entry.zone_high, 66000.0)
+        self.assertEqual(metrics.actionable_setup_count, 1)
+
     def test_require_condition_false_is_honored(self) -> None:
         config = make_config()
         config["extraction"]["require_condition"] = False
@@ -435,6 +462,96 @@ class AnalysisFlowTests(unittest.TestCase):
         self.assertEqual(len(setups), 1)
         self.assertNotEqual(setups[0].status, SetupStatus.SKIPPED)
         self.assertTrue(setups[0].is_actionable(require_condition=False))
+        self.assertEqual(metrics.actionable_setup_count, 1)
+
+    def test_conditional_setup_requires_explicit_trigger_conditions(self) -> None:
+        config = make_config()
+        raw_setup = make_setup("BTC")
+        raw_setup["setup_type"] = "conditional"
+        raw_setup["entry"]["price"] = None
+        raw_setup["entry"]["zone_low"] = 70000
+        raw_setup["entry"]["zone_high"] = 71000
+        raw_setup["trigger_conditions"] = []
+        raw_setup["invalidation_conditions"] = ["Lose the current support zone"]
+        raw_setup["stop_loss"]["price"] = 68000
+        raw_setup["raw_quote"] = "If support is lost, I would target a deeper support zone."
+
+        setups, metrics = parse_llm_response(
+            make_response([raw_setup]),
+            "video-123",
+            make_source(),
+            "Bitcoin support is holding for now, but if support is lost I would target a deeper support zone.",
+            config,
+            make_llm_bundle(),
+            extraction_path="single_call",
+        )
+
+        self.assertEqual(len(setups), 1)
+        self.assertEqual(setups[0].status, SetupStatus.SKIPPED)
+        self.assertIn("missing_trigger_condition", [issue.code for issue in setups[0].quality_issues])
+        self.assertEqual(metrics.actionable_setup_count, 0)
+
+    def test_review_skips_btc_setup_without_explicit_asset_context(self) -> None:
+        config = make_config()
+        config["review"]["enabled"] = True
+        raw_setup = make_setup("BTC")
+        raw_setup["setup_type"] = "conditional"
+        raw_setup["entry"]["price"] = None
+        raw_setup["entry"]["zone_low"] = None
+        raw_setup["entry"]["zone_high"] = None
+        raw_setup["trigger_conditions"] = ["Break above the opening range high", "Stay above VWAP"]
+        raw_setup["invalidation_conditions"] = ["Lose the opening range low"]
+        raw_setup["raw_quote"] = "Go long above the opening range high if VWAP aligns."
+        raw_setup["analyst_notes"] = "Tutorial example setup."
+        llm_bundle = make_llm_bundle(
+            judge_responses=[make_judge_response("accept", overall_score=0.95)],
+        )
+
+        setups, metrics = parse_llm_response(
+            make_response([raw_setup]),
+            "video-123",
+            make_source(),
+            "In this lesson I will show you how to trade opening-range breakouts with VWAP alignment.",
+            config,
+            llm_bundle,
+            extraction_path="single_call",
+        )
+
+        self.assertEqual(len(setups), 1)
+        self.assertEqual(setups[0].status, SetupStatus.SKIPPED)
+        self.assertIn("missing_asset_context", [issue.code for issue in setups[0].quality_issues])
+        self.assertEqual(metrics.judge_called_count, 0)
+        self.assertEqual(metrics.actionable_setup_count, 0)
+
+    def test_options_short_setup_can_survive_underlying_stop_order_check(self) -> None:
+        config = make_config()
+        raw_setup = make_setup("BTC")
+        raw_setup["direction"] = "short"
+        raw_setup["setup_type"] = "conditional"
+        raw_setup["entry"]["price"] = 75000
+        raw_setup["targets"] = [{"price": 68000, "label": "TP1"}]
+        raw_setup["stop_loss"]["price"] = 73400
+        raw_setup["trigger_conditions"] = ["Added another 75,000 call strike short"]
+        raw_setup["invalidation_conditions"] = ["Cover above 75,000"]
+        raw_setup["raw_quote"] = (
+            "I added another short at the 75,000 call strike, and if Bitcoin pops above 75,000 "
+            "I will cover with stock or coins."
+        )
+        raw_setup["analyst_notes"] = "Options position management around the call strike."
+
+        setups, metrics = parse_llm_response(
+            make_response([raw_setup]),
+            "video-123",
+            make_source(),
+            raw_setup["raw_quote"],
+            config,
+            make_llm_bundle(),
+            extraction_path="single_call",
+        )
+
+        self.assertEqual(len(setups), 1)
+        self.assertNotEqual(setups[0].status, SetupStatus.SKIPPED)
+        self.assertNotIn("stop_loss_not_above_entry", [issue.code for issue in setups[0].quality_issues])
         self.assertEqual(metrics.actionable_setup_count, 1)
 
     def test_review_accept_marks_quality_gate_passed(self) -> None:

@@ -1,0 +1,106 @@
+# CI-safe pipeline configuration.
+# No real secrets; placeholder values sufficient for --check-config.
+# Used by .github/workflows/ci.yml to verify the pipeline without external services.
+
+api:
+  youtube_base_url: "https://api.example.com"
+  timeout_seconds: 30
+  api_key: "ci-placeholder-key"
+
+llm:
+  base_url: "https://llm.example.com"
+  model: "ci-test-model"
+  api_key: "ci-placeholder-key"
+  temperature: 0.1
+  max_tokens: 4096
+  request_timeout: 60
+  extractor:
+    base_url: "https://llm.example.com"
+    model: "ci-test-extractor"
+    api_key: "ci-placeholder-key"
+  judge:
+    base_url: "https://llm.example.com"
+    model: "ci-test-judge"
+    api_key: "ci-placeholder-key"
+  refiner:
+    base_url: "https://llm.example.com"
+    model: "ci-test-refiner"
+    api_key: "ci-placeholder-key"
+  arbiter:
+    base_url: "https://llm.example.com"
+    model: "ci-test-arbiter"
+    api_key: "ci-placeholder-key"
+
+extraction:
+  strategy: "single_call_first"
+  single_call_max_chars: 500000
+  chunk_size_chars: 12000
+  chunk_overlap_chars: 500
+  min_confidence: 2
+  require_entry: true
+  require_condition: true
+  max_setups_per_video: 20
+  pathological_max_setups_per_video: 100
+
+quality:
+  max_zone_width_pct: 0.35
+  max_level_ratio: 8.0
+  dedup_entry_tolerance_pct: 0.01
+  dedup_condition_token_overlap: 0.6
+  require_known_asset: true
+  asset_price_bounds:
+    BTC:
+      min: 1000.0
+      max: 1500000.0
+
+review:
+  enabled: true
+  judge_required_for_actionable: true
+  max_refine_rounds: 1
+  evidence_window_chars: 1200
+  setup_accept_threshold: 0.85
+  setup_reject_threshold: 0.65
+  min_actionability_completeness: 0.75
+  fail_mode: "non_actionable_on_review_failure"
+  video_reconciler_enabled: true
+
+focus:
+  trade_tickers: ["BTC"]
+  ticker_aliases:
+    BTC: ["BTC", "XBT", "BTCUSD", "XBTUSD", "BTCUSDT", "BITCOIN", "WBTC"]
+
+fetch:
+  videos_per_channel: 5
+
+storage:
+  mongodb_url: "mongodb://localhost:27017"
+  database: "ci_test_db"
+  collection: "ci_test_setups"
+  setup_expiry_days: 30
+
+output:
+  export_json: true
+  export_path: "./output/ci_test_trade_setups.json"
+  log_level: "INFO"
+
+market_filter:
+  enabled: true
+  base_url: "https://blockchain.example.com"
+  request_timeout: 15
+  fail_mode: "warn_and_keep"
+  default_history_timeframe: "1h"
+  max_history_points: 500
+  entry_slippage_tolerance_pct: 0.01
+  stale_entry_distance_pct: 0.02
+  use_explicit_expiry: true
+  expire_if_target_hit: true
+  expire_if_stop_hit: true
+  allow_conditional_setups_after_entry_miss: true
+  symbol_map:
+    BTC: "BTC"
+
+channels:
+  - channel_id: "UCtestChannel123"
+    handle: "TestChannel"
+    title: "Test Trading Channel"
+    api_key: ""

@@ -22,6 +22,16 @@ DEFAULT_ASSET_PRICE_BOUNDS = {
     "SILVER": {"min": 1.0, "max": 1_000.0},
 }
 
+# Maximum sane entry zone width as a fraction of the lower bound.
+# A 10% zone means entry high is at most 1.10x entry low — tight for intraday/swing.
+# Wider zones are only plausible for position/weekly timeframe.
+MAX_ZONE_WIDTH_PCT_BY_TIMEFRAME = {
+    "intraday": 0.03,
+    "scalp": 0.05,
+    "swing": 0.10,
+    "position": 0.15,
+}
+
 
 def apply_structural_validation(setup: TradeSetup, config: dict) -> list[QualityIssue]:
     """Apply deterministic validation rules to a setup.
@@ -42,7 +52,12 @@ def apply_structural_validation(setup: TradeSetup, config: dict) -> list[Quality
             message="Entry zone low is above the zone high.",
         ))
 
-    max_zone_width_pct = float(quality_config.get("max_zone_width_pct", 0.35))
+    # Tighter per-timeframe zone width check
+    timeframe_str = str(setup.timeframe.value) if hasattr(setup.timeframe, "value") else str(setup.timeframe)
+    max_zone_pct_timeframe = MAX_ZONE_WIDTH_PCT_BY_TIMEFRAME.get(timeframe_str, 0.15)
+    global_max_zone_pct = float(quality_config.get("max_zone_width_pct", 0.35))
+    max_zone_width_pct = min(max_zone_pct_timeframe, global_max_zone_pct)
+
     if (
         ref_price is not None and
         entry.zone_low is not None and
@@ -55,11 +70,40 @@ def apply_structural_validation(setup: TradeSetup, config: dict) -> list[Quality
                 code="entry_zone_too_wide",
                 message=(
                     f"Entry zone width {zone_width_pct:.1%} exceeds "
-                    f"the configured limit of {max_zone_width_pct:.1%}."
+                    f"the {max_zone_width_pct:.1%} limit for {timeframe_str} timeframe.",
                 ),
             ))
 
-    if ref_price is not None and setup.stop_loss.price is not None:
+        # Detect magnitude/scale errors: if zone high is >10x zone low, likely a k-suffix parsing error.
+        # e.g. "64.5k-66k" parsed as 645000-66000 instead of 64500-66000.
+        if entry.zone_high > entry.zone_low * 10:
+            issues.append(QualityIssue(
+                code="entry_zone_scale_error",
+                message=(
+                    f"Entry zone spans a {entry.zone_high / entry.zone_low:.0f}x ratio, "
+                    f"strongly suggesting a decimal/k-suffix parsing error. "
+                    f"Zone {entry.zone_low:g}–{entry.zone_high:g} looks implausible.",
+                ),
+            ))
+
+    # Stop loss required for all LONG/SHORT setups (actionable direction).
+    # WATCH direction does not require a stop loss since it is not an executable trade.
+    if setup.direction in (Direction.LONG, Direction.SHORT):
+        if setup.stop_loss.price is None:
+            issues.append(QualityIssue(
+                code="missing_stop_loss",
+                message=(
+                    "Stop loss is required for all LONG and SHORT setups. "
+                    "A setup without a defined stop loss price cannot be risk-managed by the trading engine."
+                ),
+            ))
+        elif setup.stop_loss.price <= 0:
+            issues.append(QualityIssue(
+                code="stop_loss_not_below_entry",
+                message="Stop loss price must be a positive number.",
+            ))
+
+    if ref_price is not None and setup.stop_loss.price is not None and not _looks_like_options_position(setup):
         if setup.direction == Direction.LONG and setup.stop_loss.price >= ref_price:
             issues.append(QualityIssue(
                 code="stop_loss_not_below_entry",
@@ -95,7 +139,7 @@ def apply_structural_validation(setup: TradeSetup, config: dict) -> list[Quality
                 code="mixed_price_scales",
                 message=(
                     f"Setup price levels span a {max_level / min_level:.2f}x ratio, "
-                    f"above the configured {max_level_ratio:.2f}x limit."
+                    f"above the configured {max_level_ratio:.2f}x limit.",
                 ),
             ))
 
@@ -110,9 +154,17 @@ def apply_structural_validation(setup: TradeSetup, config: dict) -> list[Quality
                 code="price_out_of_asset_bounds",
                 message=(
                     f"One or more price levels fall outside the configured historical bounds "
-                    f"for {setup.asset.ticker} ({asset_bounds['min']:g} - {asset_bounds['max']:g})."
+                    f"for {setup.asset.ticker} ({asset_bounds['min']:g} - {asset_bounds['max']:g}).",
                 ),
             ))
+
+    # WATCH direction setups are monitoring calls, not executable trades.
+    # They should not be stored as pending/actionable.
+    if setup.direction == Direction.WATCH:
+        issues.append(QualityIssue(
+            code="watch_direction_not_actionable",
+            message="Watch direction setups are monitoring calls and should not be treated as actionable pending trades.",
+        ))
 
     if issues:
         setup.quality_issues.extend(issues)
@@ -165,3 +217,31 @@ def _asset_price_bounds(config: dict, ticker: str) -> dict[str, float] | None:
     if "min" not in bounds or "max" not in bounds:
         return None
     return {"min": float(bounds["min"]), "max": float(bounds["max"])}
+
+
+
+def _looks_like_options_position(setup: TradeSetup) -> bool:
+    haystack = " ".join([
+        setup.raw_quote or "",
+        setup.analyst_notes or "",
+        setup.entry.notes or "",
+        setup.stop_loss.notes or "",
+        " ".join(setup.trigger_conditions or []),
+        " ".join(setup.validation_conditions or []),
+        " ".join(setup.invalidation_conditions or []),
+    ]).lower()
+    option_keywords = (
+        " call ",
+        " put ",
+        " strike",
+        " expiry",
+        " expiration",
+        " premium",
+        " contract",
+        " option",
+        " lot ",
+        " cover with stock",
+        " cover with coins",
+    )
+    padded = f" {haystack} "
+    return any(keyword in padded for keyword in option_keywords)

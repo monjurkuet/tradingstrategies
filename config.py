@@ -121,6 +121,20 @@ def get_redacted_config(config: dict[str, Any]) -> dict[str, Any]:
         "quality": {
             "require_known_asset": _nested_get(config, "quality", "require_known_asset"),
         },
+        "market_filter": {
+            "enabled": _nested_get(config, "market_filter", "enabled"),
+            "base_url": _nested_get(config, "market_filter", "base_url"),
+            "request_timeout": _nested_get(config, "market_filter", "request_timeout"),
+            "fail_mode": _nested_get(config, "market_filter", "fail_mode"),
+            "default_history_timeframe": _nested_get(config, "market_filter", "default_history_timeframe"),
+            "max_history_points": _nested_get(config, "market_filter", "max_history_points"),
+            "entry_slippage_tolerance_pct": _nested_get(config, "market_filter", "entry_slippage_tolerance_pct"),
+            "stale_entry_distance_pct": _nested_get(config, "market_filter", "stale_entry_distance_pct"),
+            "use_explicit_expiry": _nested_get(config, "market_filter", "use_explicit_expiry"),
+            "expire_if_target_hit": _nested_get(config, "market_filter", "expire_if_target_hit"),
+            "expire_if_stop_hit": _nested_get(config, "market_filter", "expire_if_stop_hit"),
+            "allow_conditional_setups_after_entry_miss": _nested_get(config, "market_filter", "allow_conditional_setups_after_entry_miss"),
+        },
         "focus": {
             "trade_tickers": _nested_get(config, "focus", "trade_tickers"),
         },
@@ -207,6 +221,7 @@ def _normalize_config(config: dict[str, Any]) -> None:
     api["youtube_base_url"] = normalize_youtube_base_url(api.get("youtube_base_url"))
     _normalize_llm_roles(llm)
     _normalize_review_config(config)
+    _normalize_market_filter_config(config)
     _normalize_focus_config(config)
 
 
@@ -268,6 +283,29 @@ def _normalize_focus_config(config: dict[str, Any]) -> None:
             "BTC": ["BTC", "XBT", "BTCUSD", "XBTUSD", "BTCUSDT", "BITCOIN", "WBTC"],
         },
     )
+
+
+def _normalize_market_filter_config(config: dict[str, Any]) -> None:
+    market_filter = _ensure_section(config, "market_filter")
+    defaults = {
+        "enabled": True,
+        "base_url": "https://blockchain.datasolved.org",
+        "request_timeout": 15,
+        "fail_mode": "warn_and_keep",
+        "default_history_timeframe": "1h",
+        "max_history_points": 500,
+        "entry_slippage_tolerance_pct": 0.01,
+        "stale_entry_distance_pct": 0.02,
+        "use_explicit_expiry": True,
+        "expire_if_target_hit": True,
+        "expire_if_stop_hit": True,
+        "allow_conditional_setups_after_entry_miss": True,
+        "symbol_map": {
+            "BTC": "BTC",
+        },
+    }
+    for key, value in defaults.items():
+        market_filter.setdefault(key, value)
 
 
 def _ensure_section(config: dict[str, Any], section_name: str) -> dict[str, Any]:

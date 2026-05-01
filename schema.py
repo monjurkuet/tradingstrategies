@@ -103,6 +103,7 @@ class ReviewVerdict(str, Enum):
     REVISE = "revise"
     REJECT = "reject"
     UNAVAILABLE = "unavailable"
+    CONDITIONAL_ACCEPT = "conditional_accept"  # Valid conditional setup for monitoring
 
 
 class ReviewAssessment(BaseModel):
@@ -141,6 +142,7 @@ class ExtractionMetrics(BaseModel):
     cap_triggered: bool = False
     merge_attempted: bool = False
     judge_called_count: int = 0
+    judge_accept_count: int = 0  # Includes both accept and conditional_accept
     judge_reject_count: int = 0
     judge_revise_count: int = 0
     refine_called_count: int = 0
@@ -162,6 +164,9 @@ class TradeSetup(BaseModel):
     asset: AssetInfo
     direction: Direction
     timeframe: Timeframe = Timeframe.UNKNOWN
+
+    # Setup type distinguishes immediate-actionable from conditional-monitoring
+    setup_type: str = Field(default="immediate")  # "immediate" or "conditional"
 
     entry: PriceEntry
     targets: list[TakeProfit] = Field(default_factory=list)
@@ -276,10 +281,12 @@ class TradeSetup(BaseModel):
             SetupStatus.HIT_TP,
             SetupStatus.HIT_SL,
         }
+        conditional_setup = str(self.setup_type).lower() == "conditional"
+        effective_require_entry = require_entry and not conditional_setup
         return (
             self.status not in blocked_statuses and
             self.direction != Direction.WATCH and
-            (has_entry or not require_entry) and
+            (has_entry or not effective_require_entry) and
             (has_condition or not require_condition) and
             self.quality_gate_passed and
             self.confidence >= min_confidence

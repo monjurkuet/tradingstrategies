@@ -1,6 +1,12 @@
 """
 Phase 1 — Fetch the latest N videos per channel and retrieve their transcripts.
 Handles missing transcripts by triggering transcription jobs and polling.
+
+Tracks per-run fetch outcomes:
+  - transcript_ready: video already had a transcript
+  - transcribed: on-demand transcription was triggered and succeeded
+  - transcription_failed: transcription was triggered but failed
+  - no_transcript: no transcript available and transcription not attempted
 """
 
 import logging
@@ -13,11 +19,45 @@ from config import load_config, normalize_youtube_base_url
 
 logger = logging.getLogger(__name__)
 
+_FETCH_OUTCOMES: dict[str, int] = {
+    "transcript_ready": 0,
+    "transcribed": 0,
+    "transcription_failed": 0,
+    "no_transcript": 0,
+}
+
+
+def get_fetch_outcomes() -> dict[str, int]:
+    """Return a copy of the current fetch outcome counters."""
+    return dict(_FETCH_OUTCOMES)
+
+
+def reset_fetch_outcomes() -> None:
+    """Reset the global fetch outcome counters. Call at start of a run."""
+    _FETCH_OUTCOMES.clear()
+    _FETCH_OUTCOMES.update({
+        "transcript_ready": 0,
+        "transcribed": 0,
+        "transcription_failed": 0,
+        "no_transcript": 0,
+    })
+
+
+def _record_outcome(outcome: str) -> None:
+    _FETCH_OUTCOMES[outcome] = _FETCH_OUTCOMES.get(outcome, 0) + 1
+
+
 class YouTubeAPIClient:
     def __init__(self, base_url: str, api_key: str | None = None, timeout: int = 30):
         self.base_url = normalize_youtube_base_url(base_url)
         self.api_key = api_key
         self.timeout = timeout
+        self._client: httpx.Client | None = None
+
+    def _get_client(self) -> httpx.Client:
+        if self._client is None:
+            self._client = httpx.Client(timeout=self.timeout)
+        return self._client
 
     def _headers(self) -> dict[str, str]:
         headers: dict[str, str] = {}
@@ -32,16 +72,15 @@ class YouTubeAPIClient:
         """
         url = f"{self.base_url}/api/v1/channels/{channel_id}/videos"
         params = {"limit": limit, "sort_by": "published_at", "order": "desc"}
-        
+
         try:
-            with httpx.Client(timeout=self.timeout) as client:
-                resp = client.get(url, params=params, headers=self._headers())
-                resp.raise_for_status()
-                data = resp.json()
-                # API returns {"videos": [...]} or just [...]
-                videos = data.get("videos", data) if isinstance(data, dict) else data
-                logger.info(f"Fetched {len(videos)} videos for channel {channel_id}")
-                return videos
+            client = self._get_client()
+            resp = client.get(url, params=params, headers=self._headers())
+            resp.raise_for_status()
+            data = resp.json()
+            videos = data.get("videos", data) if isinstance(data, dict) else data
+            logger.info(f"Fetched {len(videos)} videos for channel {channel_id}")
+            return videos
         except httpx.HTTPStatusError as e:
             logger.error(f"HTTP error fetching videos for {channel_id}: {e.response.status_code} {e.response.text}")
             return []
@@ -56,13 +95,13 @@ class YouTubeAPIClient:
         """
         url = f"{self.base_url}/api/v1/transcripts/{video_id}"
         try:
-            with httpx.Client(timeout=self.timeout) as client:
-                resp = client.get(url, headers=self._headers())
-                if resp.status_code == 404:
-                    logger.debug(f"No transcript yet for {video_id}")
-                    return None
-                resp.raise_for_status()
-                return resp.json()
+            client = self._get_client()
+            resp = client.get(url, headers=self._headers())
+            if resp.status_code == 404:
+                logger.debug(f"No transcript yet for {video_id}")
+                return None
+            resp.raise_for_status()
+            return resp.json()
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 404:
                 return None
@@ -78,13 +117,13 @@ class YouTubeAPIClient:
         """
         url = f"{self.base_url}/api/v1/videos/transcribe"
         try:
-            with httpx.Client(timeout=self.timeout) as client:
-                resp = client.post(url, json={"source": video_url}, headers=self._headers())
-                resp.raise_for_status()
-                data = resp.json()
-                job_id = data.get("job_id") or data.get("id")
-                logger.info(f"Triggered transcription for {video_url}, job_id={job_id}")
-                return job_id
+            client = self._get_client()
+            resp = client.post(url, json={"source": video_url}, headers=self._headers())
+            resp.raise_for_status()
+            data = resp.json()
+            job_id = data.get("job_id") or data.get("id")
+            logger.info(f"Triggered transcription for {video_url}, job_id={job_id}")
+            return job_id
         except Exception as e:
             logger.error(f"Error triggering transcription for {video_url}: {e}")
             return None
@@ -100,21 +139,21 @@ class YouTubeAPIClient:
 
         while time.time() < deadline:
             try:
-                with httpx.Client(timeout=30) as client:
-                    resp = client.get(url, headers=self._headers())
-                    resp.raise_for_status()
-                    data = resp.json()
-                    status = data.get("status", "")
-                    
-                    if status == "completed":
-                        logger.info(f"Job {job_id} completed")
-                        return True
-                    elif status == "failed":
-                        logger.warning(f"Job {job_id} failed: {data.get('error')}")
-                        return False
-                    else:
-                        logger.debug(f"Job {job_id} status: {status}, waiting...")
-                        time.sleep(interval)
+                client = self._get_client()
+                resp = client.get(url, headers=self._headers())
+                resp.raise_for_status()
+                data = resp.json()
+                status = data.get("status", "")
+
+                if status == "completed":
+                    logger.info(f"Job {job_id} completed")
+                    return True
+                elif status == "failed":
+                    logger.warning(f"Job {job_id} failed: {data.get('error')}")
+                    return False
+                else:
+                    logger.debug(f"Job {job_id} status: {status}, waiting...")
+                    time.sleep(interval)
             except Exception as e:
                 logger.error(f"Error polling job {job_id}: {e}")
                 time.sleep(interval)
@@ -189,9 +228,13 @@ def fetch_videos_with_transcripts(
     """
     client = YouTubeAPIClient(api_base_url, api_key=api_key, timeout=timeout)
     results = []
+    candidate_limit = max(limit * 2, limit + 2)
 
-    logger.info(f"Fetching {limit} videos for channel: {channel_title} ({channel_id})")
-    videos = client.get_channel_videos(channel_id, limit=limit)
+    logger.info(
+        f"Fetching up to {limit} transcript-backed videos from {candidate_limit} candidates "
+        f"for channel: {channel_title} ({channel_id})"
+    )
+    videos = client.get_channel_videos(channel_id, limit=candidate_limit)
 
     if not videos:
         logger.warning(f"No videos returned for channel {channel_id}")
@@ -200,17 +243,15 @@ def fetch_videos_with_transcripts(
     for video in videos:
         video_id = video.get("video_id", "")
         title = video.get("title", "Untitled")
-        
+
         if not video_id:
             logger.warning(f"Skipping video with no video_id: {video}")
             continue
 
         logger.info(f"  Processing: [{video_id}] {title[:60]}")
 
-        # Try to get existing transcript
         transcript_data = client.get_transcript(video_id)
 
-        # If missing and we're allowed to trigger transcription
         if transcript_data is None and trigger_if_missing:
             video_url = (
                 video.get("url") or
@@ -224,23 +265,31 @@ def fetch_videos_with_transcripts(
                 success = client.poll_job_until_done(job_id, max_wait_seconds=max_transcription_wait)
                 if success:
                     transcript_data = client.get_transcript(video_id)
+                    _record_outcome("transcribed")
+                else:
+                    _record_outcome("transcription_failed")
 
         if transcript_data is None:
             logger.warning(f"  Skipping {video_id} — no transcript available")
+            _record_outcome("no_transcript")
             continue
 
         transcript_text = extract_transcript_text(transcript_data)
 
         if len(transcript_text.strip()) < 100:
             logger.warning(f"  Skipping {video_id} — transcript too short ({len(transcript_text)} chars)")
+            _record_outcome("no_transcript")
             continue
 
-        # Inject channel_title if missing from video meta
         if "channel_title" not in video:
             video["channel_title"] = channel_title
 
         results.append(VideoWithTranscript(video, transcript_text))
         logger.info(f"  Ready: {len(transcript_text):,} chars")
+        _record_outcome("transcript_ready")
+
+        if len(results) >= limit:
+            break
 
     logger.info(f"Channel {channel_title}: {len(results)}/{len(videos)} videos with transcripts")
     return results

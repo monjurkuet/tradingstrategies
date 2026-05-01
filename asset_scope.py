@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import re
 
+from schema import TradeSetup
+
 
 DEFAULT_TICKER_ALIASES = {
     "BTC": {
@@ -92,6 +94,33 @@ def build_extraction_scope_note(config: dict) -> str:
         f"- Extract only trade setups whose canonical ticker is one of: {allowed_str}.\n"
         "- Other assets may appear as context but must not be returned as standalone setups.\n"
     )
+
+
+
+def text_mentions_ticker(text: str | None, ticker: str, config: dict) -> bool:
+    normalized_text = _normalize_symbol(text)
+    if not normalized_text:
+        return False
+
+    normalized_ticker = _normalize_symbol(ticker)
+    if not normalized_ticker:
+        return False
+
+    aliases = get_ticker_aliases(config).get(normalized_ticker, {normalized_ticker})
+    return any(alias and alias in normalized_text for alias in aliases)
+
+
+
+def setup_has_explicit_asset_context(setup: TradeSetup, config: dict) -> bool:
+    ticker = setup.asset.ticker
+    if not ticker or ticker.upper() == "UNKNOWN":
+        return False
+
+    evidence_text = " ".join(
+        part for part in (setup.raw_quote, setup.evidence_excerpt, setup.analyst_notes) if part
+    )
+    return text_mentions_ticker(evidence_text, ticker, config)
+
 
 
 def _normalize_symbol(value: str | None) -> str:

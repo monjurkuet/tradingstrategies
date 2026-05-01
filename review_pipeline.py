@@ -11,11 +11,12 @@ from __future__ import annotations
 import logging
 from typing import Callable
 
+from asset_scope import setup_has_explicit_asset_context
 from llm_utils import LLMClient
 from review_evidence import extract_evidence_excerpt
 from review_service import review_single_setup
 from review_reconcile import run_video_reconciler, deterministic_reconcile, apply_post_review_cap
-from schema import ExtractionMetrics, ReviewVerdict, SetupStatus, SourceInfo, TradeSetup
+from schema import ExtractionMetrics, QualityIssue, ReviewVerdict, SetupStatus, SourceInfo, TradeSetup
 
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,11 @@ def run_review_pipeline(
     review_config = config.get("review", {})
     review_enabled = bool(review_config.get("enabled", True))
     evidence_window_chars = int(review_config.get("evidence_window_chars", 1200))
+    fail_mode = review_config.get("fail_mode", "non_actionable_on_review_failure")
+    logger.info(
+        "Review pipeline: enabled=%s, fail_mode=%s, setups=%d",
+        review_enabled, fail_mode, len(setups),
+    )
 
     reviewed: list[TradeSetup] = []
     for setup in setups:
@@ -48,6 +54,15 @@ def run_review_pipeline(
             setup.raw_quote,
             evidence_window_chars,
         )
+
+        if not setup_has_explicit_asset_context(setup, config):
+            setup.quality_issues.append(QualityIssue(
+                code="missing_asset_context",
+                message="Setup quote and local evidence do not explicitly anchor the setup to its asset.",
+            ))
+            setup.status = SetupStatus.SKIPPED
+            reviewed.append(setup)
+            continue
 
         if not review_enabled:
             setup.quality_gate_passed = True

@@ -12,7 +12,7 @@ from llm_utils import (
     LLMClient,
     LLMResponseError,
     build_llm_client,
-    extract_json_text as _extract_json_text,
+    extract_json_text as _extract_json_text,  # noqa: F401 — re-exported for tests
     get_role_max_tokens,
     parse_json_object,
 )
@@ -24,6 +24,7 @@ from schema import (
     ExtractionContext,
     ExtractionMetrics,
     ExtractionResult,
+    QualityIssue,
     SetupStatus,
     SourceInfo,
     TradeSetup,
@@ -32,6 +33,48 @@ from setup_parser import build_trade_setup
 
 logger = logging.getLogger(__name__)
 FALLBACK_REASON_LLM_CALL_FAILED = "LLM call failed"
+
+COMMENTARY_PATTERNS = [
+    (r"\bwould\s+I\s+buy\s+today\?\s*no\b", "commentary_buy_today_disclaimer"),
+    (r"\bit['\s]?s\s+not\s+there\s+just\s+yet\b", "commentary_not_there_yet"),
+    (r"\bI\s+am\s+not\s+in\s+a?\s*(short|long)\s+from\s+this\s+zone\b", "commentary_existing_position"),
+    (r"\balready\s+(long|short)\s+from\s+the\s+(lows?|highs?)\b", "commentary_existing_position"),
+    (r"\bI\s+follow(ed)?\s+my\s+plan\b", "commentary_past_tense_recap"),
+    (r"\b(it\s+)?work(ed)?\s+perfectly\b", "commentary_victory_lap"),
+    (r"\bwe\s+(took|closed|exited)\s+this\s+trade\b", "commentary_historical_trade"),
+    (r"\bTA\s*101\b", "commentary_educational"),
+    (r"\bhow\s+to\s+trade\s+.*\s+with\s+VWAP\b", "commentary_tutorial"),
+    (r"\bhere\s+is\s+how\s+to\s+trade\b", "commentary_tutorial"),
+    (r"\blong\s+from\s+the\s+(lows?|highs?)\b", "commentary_existing_position"),
+    (r"\bI\s+wouldn?['\s]?t\s+buy\s+here\b", "commentary_buy_disclaimer"),
+    (r"\bwatching\s+(but|and|so)\s+.+(no|not)\b", "commentary_watching_but"),
+]
+
+
+def _is_commentary_setup(setup: TradeSetup) -> bool:
+    """
+    Detect setups that are clearly commentary/recap/educational rather than fresh actionable trades.
+    Returns True and appends a quality issue if the setup looks like commentary.
+    """
+    haystack = " ".join(
+        part
+        for part in [
+            setup.raw_quote,
+            setup.analyst_notes,
+            " ".join(setup.trigger_conditions) if setup.trigger_conditions else None,
+            " ".join(setup.invalidation_conditions) if setup.invalidation_conditions else None,
+            " ".join(setup.validation_conditions) if setup.validation_conditions else None,
+        ]
+        if part
+    ).lower()
+
+    for pattern, code in COMMENTARY_PATTERNS:
+        import re
+        if re.search(pattern, haystack, re.IGNORECASE):
+            setup.quality_issues.append(QualityIssue(code=code, message=f"Commentary pattern detected: {code}"))
+            setup.status = SetupStatus.SKIPPED
+            return True
+    return False
 
 
 def _parse_extraction_payload(raw_response: str) -> tuple[list[dict], str]:
@@ -138,6 +181,16 @@ def parse_llm_response(
         try:
             setup = build_trade_setup(raw_setup, source, config)
             setup.extraction_context = extraction_context.model_copy(deep=True)
+
+            if _is_commentary_setup(setup):
+                logger.debug(
+                    "Skipping commentary setup for %s: %s",
+                    setup.asset.ticker,
+                    ", ".join(issue.code for issue in setup.quality_issues),
+                )
+                metrics.skipped_setup_count += 1
+                setups.append(setup)
+                continue
 
             structural_issues = apply_structural_validation(setup, config)
             metrics.validation_issue_count += len(structural_issues)

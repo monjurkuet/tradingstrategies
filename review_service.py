@@ -38,6 +38,7 @@ from schema import (
     TradeSetup,
 )
 from setup_state import (
+    SetupStatus,
     transition_on_review_accept,
     transition_on_review_rejection,
     transition_on_review_unavailable,
@@ -93,12 +94,17 @@ def review_single_setup(
     setup.review_trace.append(make_trace_entry("judge", llm_clients["judge"].model, judge_payload))
     setup.judge_assessments = parse_assessments(judge_payload.get("assessments"))
     setup.judge_score = clamp_score(judge_payload.get("overall_score"))
-    setup.judge_verdict = effective_judge_verdict(judge_payload, review_config)
+    setup.judge_verdict = effective_judge_verdict(judge_payload, review_config, setup.setup_type)
     extend_quality_issues_from_review(setup, judge_payload)
 
     if setup.judge_verdict == ReviewVerdict.REJECT:
         metrics.judge_reject_count += 1
         return mark_review_rejected(setup, "judge rejected setup")
+
+    if setup.judge_verdict == ReviewVerdict.CONDITIONAL_ACCEPT:
+        # Conditional setups go to PENDING for monitoring, not SKIPPED
+        metrics.judge_accept_count += 1
+        return mark_review_conditional_accepted(setup, "judge accepted as conditional setup")
 
     if setup.judge_verdict == ReviewVerdict.ACCEPT:
         setup.quality_gate_passed = True
@@ -198,6 +204,43 @@ def mark_review_rejected(setup: TradeSetup, reason: str) -> TradeSetup:
             new_status=new_status,
             changed_by="review_service",
             notes=reason,
+        )
+    )
+    return setup
+
+
+def mark_review_conditional_accepted(setup: TradeSetup, reason: str) -> TradeSetup:
+    """Mark a conditional setup as accepted.
+
+    If the setup has a defined stop loss -> PENDING (actionable for the engine).
+    If the setup lacks a stop loss -> MONITORING (for tracking only, not executable).
+
+    The engine should query PENDING setups for execution. MONITORING setups
+    can be displayed as informational but should not be auto-executed.
+    """
+    old_status = setup.status
+    if setup.stop_loss.price is None:
+        new_status = SetupStatus.MONITORING
+        gate_passed = True
+        verdict = ReviewVerdict.CONDITIONAL_ACCEPT
+        notes = f"{reason} | No stop loss defined — stored as MONITORING (not actionable for engine)."
+    else:
+        new_status = transition_on_review_accept(old_status)
+        gate_passed = True
+        verdict = ReviewVerdict.CONDITIONAL_ACCEPT
+        notes = reason
+
+    setup.quality_gate_passed = gate_passed
+    setup.status = new_status
+    setup.setup_type = "conditional"
+    setup.judge_verdict = verdict
+    setup.status_history.append(
+        StatusHistoryEntry(
+            timestamp=datetime.utcnow(),
+            old_status=old_status,
+            new_status=new_status,
+            changed_by="review_service",
+            notes=notes,
         )
     )
     return setup

@@ -44,6 +44,7 @@ def normalize_history_timestamp(ts: datetime | str) -> datetime:
 class SetupStatus(str, Enum):
     PENDING_REVIEW = "pending_review"
     PENDING = "pending"
+    MONITORING = "monitoring"
     TRIGGERED = "triggered"
     ACTIVE = "active"
     HIT_TP = "hit_tp"
@@ -57,6 +58,7 @@ ALLOWED_STATUS_TRANSITIONS: dict[SetupStatus, frozenset[SetupStatus]] = {
     SetupStatus.PENDING_REVIEW: frozenset(
         {
             SetupStatus.PENDING,
+            SetupStatus.MONITORING,
             SetupStatus.SKIPPED,
             SetupStatus.EXPIRED,
         }
@@ -68,6 +70,13 @@ ALLOWED_STATUS_TRANSITIONS: dict[SetupStatus, frozenset[SetupStatus]] = {
             SetupStatus.INVALIDATED,
             SetupStatus.EXPIRED,
             SetupStatus.SKIPPED,
+        }
+    ),
+    SetupStatus.MONITORING: frozenset(
+        {
+            SetupStatus.PENDING,
+            SetupStatus.SKIPPED,
+            SetupStatus.EXPIRED,
         }
     ),
     SetupStatus.TRIGGERED: frozenset(
@@ -109,6 +118,7 @@ REVIEW_ACCEPT_SOURCE_STATUSES: frozenset[SetupStatus] = frozenset(
     {
         SetupStatus.PENDING_REVIEW,
         SetupStatus.PENDING,
+        SetupStatus.MONITORING,
     }
 )
 
@@ -116,6 +126,7 @@ REVIEW_SKIP_SOURCE_STATUSES: frozenset[SetupStatus] = frozenset(
     {
         SetupStatus.PENDING_REVIEW,
         SetupStatus.PENDING,
+        SetupStatus.MONITORING,
         SetupStatus.SKIPPED,
     }
 )

@@ -4,7 +4,7 @@ import unittest
 
 from review_contracts import effective_judge_verdict
 from review_pipeline import extract_evidence_excerpt
-from schema import ReviewVerdict, SetupStatus
+from schema import ReviewVerdict
 from setup_state import SetupStatus as CanonicalSetupStatus
 
 
@@ -90,6 +90,29 @@ class ReviewPipelineTests(unittest.TestCase):
 
         self.assertEqual(verdict, ReviewVerdict.REVISE)
 
+    def test_effective_judge_verdict_accepts_conditional_setup_without_entry(self) -> None:
+        verdict = effective_judge_verdict(
+            {
+                "verdict": "accept",
+                "setup_type": "conditional",
+                "overall_score": 0.9,
+                "assessments": [
+                    {"criterion": "evidence_alignment", "score": 0.92, "rationale": ""},
+                    {"criterion": "commentary_vs_setup", "score": 0.91, "rationale": ""},
+                    {"criterion": "trade_structure", "score": 0.88, "rationale": ""},
+                    {"criterion": "price_plausibility", "score": 0.95, "rationale": ""},
+                    {"criterion": "actionability_completeness", "score": 0.1, "rationale": ""},
+                ],
+            },
+            {
+                "setup_accept_threshold": 0.85,
+                "setup_reject_threshold": 0.65,
+                "min_actionability_completeness": 0.75,
+            },
+        )
+
+        self.assertEqual(verdict, ReviewVerdict.CONDITIONAL_ACCEPT)
+
     def test_review_accept_transitions_status_to_pending(self) -> None:
         """Test that accepted reviews transition status from PENDING_REVIEW to PENDING."""
         from analyze_transcript import parse_llm_response
@@ -122,6 +145,47 @@ class ReviewPipelineTests(unittest.TestCase):
         self.assertEqual(len(setup.status_history), 1)
         self.assertEqual(setup.status_history[0].old_status, CanonicalSetupStatus.PENDING_REVIEW)
         self.assertEqual(setup.status_history[0].new_status, CanonicalSetupStatus.PENDING)
+
+    def test_review_accepts_conditional_setup_and_marks_pending(self) -> None:
+        """Conditional setups accepted by review should transition to PENDING and keep conditional type."""
+        from analyze_transcript import parse_llm_response
+        from tests.test_analysis_flow import (
+            make_config, make_source, make_setup, make_response,
+            make_judge_response, make_llm_bundle,
+        )
+
+        config = make_config()
+        config["review"]["enabled"] = True
+        raw_setup = make_setup("BTC")
+        raw_setup["setup_type"] = "conditional"
+        raw_setup["entry"]["price"] = None
+        raw_setup["entry"]["zone_low"] = None
+        raw_setup["entry"]["zone_high"] = None
+        raw_setup["trigger_conditions"] = ["Weekly close above 76k"]
+        raw_setup["validation_conditions"] = ["Hold above the breakout"]
+        raw_setup["invalidation_conditions"] = ["Lose 73k"]
+        raw_setup["raw_quote"] = "If BTC closes above 76k, I'll look long toward 85k."
+        llm_bundle = make_llm_bundle(
+            judge_responses=[make_judge_response("accept", overall_score=0.93)],
+        )
+
+        setups, metrics = parse_llm_response(
+            make_response([raw_setup]),
+            "video-123",
+            make_source(),
+            "If BTC closes above 76k, I'll look long toward 85k.",
+            config,
+            llm_bundle,
+            extraction_path="single_call",
+        )
+
+        self.assertEqual(len(setups), 1)
+        setup = setups[0]
+        self.assertEqual(setup.setup_type, "conditional")
+        self.assertEqual(setup.status, CanonicalSetupStatus.PENDING)
+        self.assertEqual(setup.judge_verdict, ReviewVerdict.CONDITIONAL_ACCEPT)
+        self.assertTrue(setup.quality_gate_passed)
+        self.assertEqual(metrics.judge_accept_count, 1)
 
     def test_review_rejected_transitions_status_to_skipped(self) -> None:
         """Test that rejected reviews transition status to SKIPPED with history entry."""

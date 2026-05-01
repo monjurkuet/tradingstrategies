@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
 from typing import Optional
 
@@ -38,6 +39,15 @@ class LLMClient:
         self.temperature = temperature
         self.max_retries = max(0, max_retries)
         self.retry_backoff_seconds = max(0.0, retry_backoff_seconds)
+        self._client: Optional[httpx.Client] = None
+        self._client_lock = threading.Lock()
+
+    def _get_client(self) -> httpx.Client:
+        if self._client is None:
+            with self._client_lock:
+                if self._client is None:
+                    self._client = httpx.Client(timeout=self.timeout)
+        return self._client
 
     def _headers(self) -> dict[str, str]:
         headers: dict[str, str] = {}
@@ -63,11 +73,11 @@ class LLMClient:
 
         for attempt in range(1, total_attempts + 1):
             try:
-                with httpx.Client(timeout=self.timeout) as client:
-                    resp = client.post(url, json=payload, headers=self._headers())
-                    resp.raise_for_status()
-                    data = resp.json()
-                    return data["choices"][0]["message"]["content"]
+                client = self._get_client()
+                resp = client.post(url, json=payload, headers=self._headers())
+                resp.raise_for_status()
+                data = resp.json()
+                return data["choices"][0]["message"]["content"]
             except httpx.HTTPStatusError as exc:
                 status_code = exc.response.status_code
                 is_retryable = status_code == 429 or status_code >= 500

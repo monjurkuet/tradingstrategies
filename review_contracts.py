@@ -78,29 +78,45 @@ def make_trace_entry(stage: str, model: str, payload: dict) -> ReviewTraceEntry:
     )
 
 
-def effective_judge_verdict(payload: dict, review_config: dict) -> ReviewVerdict:
-    """
-    Determine the effective judge verdict from payload and config.
-    
+def effective_judge_verdict(payload: dict, review_config: dict, setup_type: str | None = None) -> ReviewVerdict:
+    """Determine the effective judge verdict from payload and config.
+
     Applies hard reject thresholds and accept/reject thresholds from config.
+    Recognizes conditional_accept as a valid verdict for conditional setups.
+
+    Args:
+        payload: The judge response payload with verdict, scores, assessments.
+        review_config: Review configuration with thresholds.
+        setup_type: Optional setup type from the TradeSetup ('conditional' or 'immediate').
+                    If not provided, falls back to payload.get("setup_type", "immediate").
     """
     verdict = normalize_verdict(payload.get("verdict"))
     overall_score = clamp_score(payload.get("overall_score")) or 0.0
     assessments = parse_assessments(payload.get("assessments"))
     assessment_scores = {assessment.criterion: assessment.score for assessment in assessments}
+    # Use passed setup_type if available, otherwise fall back to payload
+    effective_setup_type = setup_type if setup_type is not None else payload.get("setup_type", "immediate")
+    effective_setup_type = str(effective_setup_type).strip().lower()
+    is_conditional_setup = effective_setup_type == "conditional" or verdict == ReviewVerdict.CONDITIONAL_ACCEPT
 
     hard_reject_thresholds = {
         **HARD_REJECT_THRESHOLDS,
         "actionability_completeness": float(review_config.get("min_actionability_completeness", 0.75)),
     }
     for criterion, threshold in hard_reject_thresholds.items():
+        if is_conditional_setup and criterion == "actionability_completeness":
+            continue
         if assessment_scores.get(criterion, 1.0) < threshold:
             return ReviewVerdict.REJECT
 
     if verdict == ReviewVerdict.REJECT or overall_score < float(review_config.get("setup_reject_threshold", 0.65)):
         return ReviewVerdict.REJECT
 
+    # Handle conditional_accept - valid for monitoring
+    if verdict == ReviewVerdict.CONDITIONAL_ACCEPT:
+        return ReviewVerdict.CONDITIONAL_ACCEPT
+
     if verdict == ReviewVerdict.ACCEPT and overall_score >= float(review_config.get("setup_accept_threshold", 0.85)):
-        return ReviewVerdict.ACCEPT
+        return ReviewVerdict.CONDITIONAL_ACCEPT if is_conditional_setup else ReviewVerdict.ACCEPT
 
     return ReviewVerdict.REVISE

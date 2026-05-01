@@ -3,15 +3,13 @@ Upsert strategy ensures safe re-runs. Version history is always preserved.
 """
 
 import logging
-from datetime import datetime
-from typing import Optional
 
 from asset_scope import get_allowed_trade_tickers
 from pymongo import MongoClient, ASCENDING, DESCENDING
 from pymongo.collection import Collection
 
 from schema import Direction, ExtractionResult, SetupStatus, TradeSetup
-from storage_queries import build_actionable_query, build_sort_order, build_expired_query
+from storage_queries import build_actionable_query, build_sort_order
 from setup_state import (
     build_status_history_entry,
     is_engine_owned_status,
@@ -114,9 +112,10 @@ def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
         upsert=True,
     )
 
-    # Check if this was an insert (upserted_count > 0) or update (matched_count > 0)
-    if result.upserted_count > 0 or result.upserted_id is not None:
-        # New document was inserted atomically
+    # Check if this was an insert or update.
+    # PyMongo UpdateResult exposes upserted_id (not upserted_count).
+    # upserted_id is set when a new document was created, None otherwise.
+    if result.upserted_id is not None:
         logger.debug(f"Inserted setup {setup.setup_id} ({setup.asset.ticker} {setup.direction})")
         return "inserted"
 
