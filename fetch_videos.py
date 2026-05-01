@@ -16,6 +16,17 @@ from typing import Optional
 import httpx
 
 from config import load_config, normalize_youtube_base_url
+from storage import (
+    ensure_video_ledger_indexes,
+    get_video_ledger_collection,
+    mark_extraction_in_progress,
+    mark_extraction_failed,
+    mark_transcript_failed,
+    mark_transcript_ready,
+    mark_transcript_requested,
+    select_videos_for_sync,
+    upsert_discovered_video,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +35,19 @@ _FETCH_OUTCOMES: dict[str, int] = {
     "transcribed": 0,
     "transcription_failed": 0,
     "no_transcript": 0,
+}
+
+_SYNC_OUTCOMES: dict[str, int] = {
+    "channels_sync_ok": 0,
+    "channels_sync_failed": 0,
+    "videos_discovered": 0,
+    "videos_known": 0,
+    "videos_selected": 0,
+    "videos_selected_new": 0,
+    "videos_retry_selected": 0,
+    "videos_transcript_ready_for_analysis": 0,
+    "videos_blocked_on_transcript": 0,
+    "videos_marked_in_progress": 0,
 }
 
 
@@ -43,8 +67,34 @@ def reset_fetch_outcomes() -> None:
     })
 
 
+def get_sync_outcomes() -> dict[str, int]:
+    """Return a copy of the current sync counters."""
+    return dict(_SYNC_OUTCOMES)
+
+
+def reset_sync_outcomes() -> None:
+    """Reset the global sync counters. Call at start of a run."""
+    _SYNC_OUTCOMES.clear()
+    _SYNC_OUTCOMES.update({
+        "channels_sync_ok": 0,
+        "channels_sync_failed": 0,
+        "videos_discovered": 0,
+        "videos_known": 0,
+        "videos_selected": 0,
+        "videos_selected_new": 0,
+        "videos_retry_selected": 0,
+        "videos_transcript_ready_for_analysis": 0,
+        "videos_blocked_on_transcript": 0,
+        "videos_marked_in_progress": 0,
+    })
+
+
 def _record_outcome(outcome: str) -> None:
     _FETCH_OUTCOMES[outcome] = _FETCH_OUTCOMES.get(outcome, 0) + 1
+
+
+def _record_sync_outcome(outcome: str, amount: int = 1) -> None:
+    _SYNC_OUTCOMES[outcome] = _SYNC_OUTCOMES.get(outcome, 0) + amount
 
 
 class YouTubeAPIClient:
@@ -317,6 +367,140 @@ def fetch_all_channels(config: dict) -> list[VideoWithTranscript]:
         all_results.extend(channel_results)
 
     logger.info(f"Total videos with transcripts: {len(all_results)}")
+    return all_results
+
+
+def fetch_sync_videos_for_channel(
+    config: dict,
+    channel: dict,
+    *,
+    sync_new_only: bool = False,
+    retry_pending_transcripts: bool = True,
+    max_new_videos_per_channel: int | None = None,
+    include_transcript_retries: bool = False,
+    include_failed_analysis_retries: bool = False,
+    run_id: str | None = None,
+) -> list[VideoWithTranscript]:
+    """Discover, persist, and resolve transcript-backed videos for one channel."""
+    ledger = get_video_ledger_collection(config)
+    ensure_video_ledger_indexes(ledger)
+
+    api_url = config["api"]["youtube_base_url"]
+    api_key = config["api"].get("api_key")
+    limit = config["fetch"]["videos_per_channel"]
+    channel_id = channel["channel_id"]
+    channel_title = channel["title"]
+
+    client = YouTubeAPIClient(api_url, api_key=api_key, timeout=config["api"].get("timeout_seconds", 30))
+    try:
+        videos = client.get_channel_videos(channel_id, limit=max(limit * 2, limit + 2))
+    except Exception:
+        videos = []
+
+    if not videos:
+        logger.warning(f"Channel sync failed or empty for {channel_id}")
+        _record_sync_outcome("channels_sync_failed")
+        return []
+    _record_sync_outcome("channels_sync_ok")
+
+    discovered_video_ids: set[str] = set()
+
+    for video in videos:
+        if not video.get("video_id"):
+            continue
+        if "channel_title" not in video:
+            video["channel_title"] = channel_title
+        action = upsert_discovered_video(video, ledger, run_id=run_id)
+        discovered_video_ids.add(video["video_id"])
+        _record_sync_outcome("videos_discovered")
+        if action == "updated":
+            _record_sync_outcome("videos_known")
+
+    selected = select_videos_for_sync(
+        ledger,
+        channel_id=channel_id,
+        sync_new_only=True if not include_transcript_retries and not include_failed_analysis_retries else sync_new_only,
+        retry_pending_transcripts=include_transcript_retries,
+        retry_failed_extractions=include_failed_analysis_retries,
+        max_new_videos=max_new_videos_per_channel,
+        eligible_video_ids=discovered_video_ids if not include_transcript_retries and not include_failed_analysis_retries else None,
+    )
+    _record_sync_outcome("videos_selected", len(selected))
+    _record_sync_outcome("videos_selected_new", sum(1 for doc in selected if doc.get("extraction_status", "not_started") == "not_started"))
+    _record_sync_outcome(
+        "videos_retry_selected",
+        sum(1 for doc in selected if doc.get("extraction_status") in {"failed", "in_progress"} or doc.get("transcript_status") in {"missing", "requested", "failed"}),
+    )
+
+    results: list[VideoWithTranscript] = []
+    for video in selected:
+        video_id = video.get("video_id", "")
+        title = video.get("title", "Untitled")
+        if not video_id:
+            continue
+
+        mark_extraction_in_progress(ledger, video_id, run_id=run_id)
+        _record_sync_outcome("videos_marked_in_progress")
+
+        logger.info(f"  Syncing: [{video_id}] {title[:60]}")
+        transcript_data = client.get_transcript(video_id)
+
+        if transcript_data is None:
+            video_url = video.get("video_url") or video.get("url") or f"https://youtube.com/watch?v={video_id}"
+            job_id = client.trigger_transcription(video_url)
+            if job_id:
+                mark_transcript_requested(ledger, video_id, job_id=job_id, run_id=run_id)
+                success = client.poll_job_until_done(job_id, max_wait_seconds=config.get("sync", {}).get("max_transcription_wait", 300))
+                if success:
+                    transcript_data = client.get_transcript(video_id)
+                if transcript_data is None:
+                    mark_transcript_failed(ledger, video_id, reason="transcription_job_failed_or_transcript_missing", run_id=run_id)
+                    mark_extraction_failed(ledger, video_id, reason="transcript_unavailable", run_id=run_id)
+                    _record_outcome("transcription_failed")
+                    _record_sync_outcome("videos_blocked_on_transcript")
+                    continue
+                mark_transcript_ready(ledger, video_id, transcript_length=len(extract_transcript_text(transcript_data)), run_id=run_id)
+
+        if transcript_data is None:
+            logger.warning(f"  Skipping {video_id} — no transcript available")
+            _record_outcome("no_transcript")
+            mark_extraction_failed(ledger, video_id, reason="transcript_missing", run_id=run_id)
+            _record_sync_outcome("videos_blocked_on_transcript")
+            continue
+
+        transcript_text = extract_transcript_text(transcript_data)
+        if len(transcript_text.strip()) < 100:
+            logger.warning(f"  Skipping {video_id} — transcript too short ({len(transcript_text)} chars)")
+            _record_outcome("no_transcript")
+            mark_extraction_failed(ledger, video_id, reason="transcript_too_short", run_id=run_id)
+            _record_sync_outcome("videos_blocked_on_transcript")
+            continue
+
+        results.append(VideoWithTranscript(video, transcript_text))
+        _record_outcome("transcript_ready")
+        mark_transcript_ready(ledger, video_id, transcript_length=len(transcript_text), run_id=run_id)
+        _record_sync_outcome("videos_transcript_ready_for_analysis")
+
+    logger.info(f"Channel {channel_title}: {len(results)}/{len(selected)} selected videos with transcripts")
+    return results
+
+
+def fetch_sync_videos(config: dict, *, sync_new_only: bool = True, include_transcript_retries: bool = False, include_failed_analysis_retries: bool = False, max_new_videos_per_channel: int | None = None, run_id: str | None = None) -> list[VideoWithTranscript]:
+    """Fetch and resolve a sync-oriented worklist from all configured channels."""
+    all_results: list[VideoWithTranscript] = []
+    for channel in config["channels"]:
+        all_results.extend(
+            fetch_sync_videos_for_channel(
+                config,
+                channel,
+                sync_new_only=sync_new_only,
+                retry_pending_transcripts=include_transcript_retries,
+                max_new_videos_per_channel=max_new_videos_per_channel,
+                include_transcript_retries=include_transcript_retries,
+                include_failed_analysis_retries=include_failed_analysis_retries,
+                run_id=run_id,
+            )
+        )
     return all_results
 
 

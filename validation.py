@@ -166,9 +166,34 @@ def apply_structural_validation(setup: TradeSetup, config: dict) -> list[Quality
             message="Watch direction setups are monitoring calls and should not be treated as actionable pending trades.",
         ))
 
-    if issues:
-        setup.quality_issues.extend(issues)
+    # Hard-reject issue codes: these indicate fundamentally broken or
+    # untradeable setups and should skip the review pipeline entirely.
+    HARD_REJECT_CODES = frozenset([
+        "watch_direction_not_actionable",
+        "entry_zone_scale_error",
+        "entry_zone_out_of_order",
+        "stop_loss_not_below_entry",
+        "stop_loss_not_above_entry",
+        "target_not_above_entry",
+        "target_not_below_entry",
+        "mixed_price_scales",
+        "price_out_of_asset_bounds",
+    ])
+
+    soft_issues = []
+    hard_reject_issues = []
+    for issue in issues:
+        if issue.code in HARD_REJECT_CODES:
+            hard_reject_issues.append(issue)
+        else:
+            soft_issues.append(issue)
+
+    setup.quality_issues.extend(issues)
+
+    if hard_reject_issues:
         setup.status = SetupStatus.SKIPPED
+    elif soft_issues and setup.status != SetupStatus.PENDING_REVIEW:
+        setup.status = SetupStatus.PENDING_REVIEW
 
     return issues
 

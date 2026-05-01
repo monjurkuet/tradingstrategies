@@ -3,16 +3,19 @@ Upsert strategy ensures safe re-runs. Version history is always preserved.
 """
 
 import logging
+from datetime import timedelta
 
 from asset_scope import get_allowed_trade_tickers
 from pymongo import MongoClient, ASCENDING, DESCENDING
 from pymongo.collection import Collection
+from pymongo import UpdateOne
 
 from schema import Direction, ExtractionResult, SetupStatus, TradeSetup
 from storage_queries import build_actionable_query, build_sort_order
 from setup_state import (
     build_status_history_entry,
     is_engine_owned_status,
+    to_bson_datetime,
     utc_now,
 )
 
@@ -23,6 +26,87 @@ def get_collection(config: dict) -> Collection:
     client = MongoClient(config["storage"]["mongodb_url"])
     db = client[config["storage"]["database"]]
     return db[config["storage"]["collection"]]
+
+
+def get_video_ledger_collection(config: dict) -> Collection:
+    client = MongoClient(config["storage"]["mongodb_url"])
+    db = client[config["storage"]["database"]]
+    collection_name = config["storage"].get("videos_collection", "videos_ingestion")
+    return db[collection_name]
+
+
+def reconcile_video_ledger_from_setups(config: dict) -> dict[str, int]:
+    """
+    Backfill ledger extraction state from existing trade setups.
+
+    This is a safety net for historical runs before ledger lifecycle markers
+    existed or for interrupted runs that persisted setups but missed ledger
+    completion updates.
+    """
+    setups = get_collection(config)
+    ledger = get_video_ledger_collection(config)
+    now = utc_now()
+
+    pipeline = [
+        {"$match": {"source.video_id": {"$exists": True, "$ne": ""}}},
+        {
+            "$group": {
+                "_id": "$source.video_id",
+                "setup_count": {"$sum": 1},
+                "last_setup_update": {"$max": "$updated_at"},
+            }
+        },
+    ]
+    grouped = list(setups.aggregate(pipeline))
+    if not grouped:
+        return {"videos_with_setups": 0, "ledger_rows_updated": 0, "ledger_rows_inserted": 0}
+
+    ops: list[UpdateOne] = []
+    for row in grouped:
+        video_id = row.get("_id")
+        if not video_id:
+            continue
+        setup_count = int(row.get("setup_count") or 0)
+        last_setup_update = row.get("last_setup_update") or now
+        ops.append(
+            UpdateOne(
+                {"video_id": video_id},
+                {
+                    "$set": {
+                        "extraction_status": "completed",
+                        "setup_count": setup_count,
+                        "last_extracted_at": last_setup_update,
+                        "transcript_status": "ready",
+                        "last_analysis_error": None,
+                        "updated_at": now,
+                    },
+                    "$setOnInsert": {
+                        "video_id": video_id,
+                        "discovered_at": now,
+                        "created_at": now,
+                        "channel_id": "",
+                        "channel_title": "",
+                        "title": "",
+                        "video_url": f"https://youtube.com/watch?v={video_id}",
+                        "transcript_retry_count": 0,
+                        "next_transcript_retry_at": None,
+                        "transcript_last_checked_at": None,
+                        "transcript_failure_reason": None,
+                    },
+                },
+                upsert=True,
+            )
+        )
+
+    if not ops:
+        return {"videos_with_setups": 0, "ledger_rows_updated": 0, "ledger_rows_inserted": 0}
+
+    result = ledger.bulk_write(ops, ordered=False)
+    return {
+        "videos_with_setups": len(ops),
+        "ledger_rows_updated": int(result.modified_count or 0),
+        "ledger_rows_inserted": int(result.upserted_count or 0),
+    }
 
 
 def ensure_indexes(collection: Collection):
@@ -48,6 +132,283 @@ def ensure_indexes(collection: Collection):
         logger.info("MongoDB indexes ensured")
     except Exception as e:
         logger.warning(f"Index creation warning: {e}")
+
+
+def ensure_video_ledger_indexes(collection: Collection):
+    """Create indexes for the video ingestion ledger."""
+    try:
+        collection.create_index([("video_id", ASCENDING)], unique=True)
+        collection.create_index([("channel_id", ASCENDING), ("published_at", DESCENDING)])
+        collection.create_index([("transcript_status", ASCENDING)])
+        collection.create_index([("extraction_status", ASCENDING)])
+        collection.create_index([("last_seen_at", DESCENDING)])
+        logger.info("Video ledger indexes ensured")
+    except Exception as e:
+        logger.warning(f"Video ledger index creation warning: {e}")
+
+
+def upsert_discovered_video(
+    video: dict,
+    collection: Collection,
+    *,
+    run_id: str | None = None,
+) -> str:
+    """Insert or refresh a discovered video in the ingestion ledger."""
+    now = utc_now()
+    video_id = video.get("video_id")
+    if not video_id:
+        raise ValueError("video_id is required for ingestion ledger updates")
+
+    published_at = video.get("published_at")
+    if published_at is not None:
+        published_at = to_bson_datetime(published_at)
+
+    insert_only_fields = {
+        "video_id": video_id,
+        "discovered_at": now,
+        "transcript_status": "missing",
+        "transcript_retry_count": 0,
+        "next_transcript_retry_at": None,
+        "transcript_last_checked_at": None,
+        "transcript_failure_reason": None,
+        "extraction_status": "not_started",
+        "last_extracted_at": None,
+        "setup_count": 0,
+        "manual_notes": None,
+        "created_at": now,
+    }
+
+    update_fields = {
+        "channel_id": video.get("channel_id", ""),
+        "channel_title": video.get("channel_title", ""),
+        "title": video.get("title", "Untitled"),
+        "published_at": published_at,
+        "video_url": video.get("url") or video.get("video_url") or f"https://youtube.com/watch?v={video_id}",
+        "last_seen_at": now,
+        "last_run_id": run_id,
+    }
+
+    result = collection.update_one(
+        {"video_id": video_id},
+        {
+            "$setOnInsert": insert_only_fields,
+            "$set": update_fields,
+        },
+        upsert=True,
+    )
+
+    return "inserted" if result.upserted_id is not None else "updated"
+
+
+def _next_transcript_retry_at(retry_count: int) -> timedelta:
+    schedule = (
+        timedelta(minutes=15),
+        timedelta(hours=1),
+        timedelta(hours=6),
+        timedelta(hours=24),
+    )
+    return schedule[min(max(retry_count, 0), len(schedule) - 1)]
+
+
+def mark_transcript_requested(
+    collection: Collection,
+    video_id: str,
+    *,
+    job_id: str | None = None,
+    run_id: str | None = None,
+) -> None:
+    now = utc_now()
+    collection.update_one(
+        {"video_id": video_id},
+        {
+            "$set": {
+                "transcript_status": "requested",
+                "transcription_job_id": job_id,
+                "transcript_last_checked_at": now,
+                "last_run_id": run_id,
+                "updated_at": now,
+            },
+        },
+    )
+
+
+def mark_transcript_ready(
+    collection: Collection,
+    video_id: str,
+    *,
+    transcript_length: int | None = None,
+    run_id: str | None = None,
+) -> None:
+    now = utc_now()
+    update_fields = {
+        "transcript_status": "ready",
+        "transcript_last_checked_at": now,
+        "transcript_failure_reason": None,
+        "next_transcript_retry_at": None,
+        "last_run_id": run_id,
+        "updated_at": now,
+    }
+    if transcript_length is not None:
+        update_fields["transcript_length"] = transcript_length
+
+    collection.update_one({"video_id": video_id}, {"$set": update_fields})
+
+
+def mark_transcript_failed(
+    collection: Collection,
+    video_id: str,
+    *,
+    reason: str | None = None,
+    run_id: str | None = None,
+) -> None:
+    now = utc_now()
+    existing = collection.find_one({"video_id": video_id}) or {}
+    retry_count = int(existing.get("transcript_retry_count") or 0) + 1
+    next_retry_at = now + _next_transcript_retry_at(retry_count)
+    collection.update_one(
+        {"video_id": video_id},
+        {
+            "$set": {
+                "transcript_status": "failed",
+                "transcript_retry_count": retry_count,
+                "transcript_last_checked_at": now,
+                "transcript_failure_reason": reason,
+                "next_transcript_retry_at": next_retry_at,
+                "last_run_id": run_id,
+                "updated_at": now,
+            },
+        },
+    )
+
+
+def mark_extraction_completed(
+    collection: Collection,
+    video_id: str,
+    *,
+    setup_count: int,
+    run_id: str | None = None,
+) -> None:
+    now = utc_now()
+    collection.update_one(
+        {"video_id": video_id},
+        {
+            "$set": {
+                "extraction_status": "completed",
+                "last_extracted_at": now,
+                "setup_count": setup_count,
+                "last_run_id": run_id,
+                "updated_at": now,
+                "last_analysis_error": None,
+            },
+        },
+    )
+
+
+def mark_extraction_in_progress(
+    collection: Collection,
+    video_id: str,
+    *,
+    run_id: str | None = None,
+) -> None:
+    now = utc_now()
+    existing = collection.find_one({"video_id": video_id}) or {}
+    attempts = int(existing.get("analysis_attempt_count") or 0) + 1
+    update_fields = {
+        "extraction_status": "in_progress",
+        "analysis_attempt_count": attempts,
+        "last_selected_at": now,
+        "selected_in_run_id": run_id,
+        "last_run_id": run_id,
+        "updated_at": now,
+    }
+    if existing.get("first_selected_at") is None:
+        update_fields["first_selected_at"] = now
+
+    collection.update_one({"video_id": video_id}, {"$set": update_fields})
+
+
+def mark_extraction_failed(
+    collection: Collection,
+    video_id: str,
+    *,
+    reason: str | None = None,
+    run_id: str | None = None,
+) -> None:
+    now = utc_now()
+    collection.update_one(
+        {"video_id": video_id},
+        {
+            "$set": {
+                "extraction_status": "failed",
+                "extraction_failure_reason": reason,
+                "last_analysis_error": reason,
+                "last_run_id": run_id,
+                "updated_at": now,
+            },
+        },
+    )
+
+
+def select_videos_for_sync(
+    collection: Collection,
+    *,
+    channel_id: str | None = None,
+    sync_new_only: bool = False,
+    retry_pending_transcripts: bool = False,
+    retry_failed_extractions: bool = False,
+    max_new_videos: int | None = None,
+    eligible_video_ids: set[str] | None = None,
+) -> list[dict]:
+    """Return ingestion ledger docs eligible for transcript resolution."""
+    now = utc_now()
+    query = {"channel_id": channel_id} if channel_id else {}
+    docs = list(collection.find(query))
+    eligible: list[dict] = []
+    new_count = 0
+
+    for doc in docs:
+        if eligible_video_ids is not None and doc.get("video_id") not in eligible_video_ids:
+            continue
+
+        extraction_status = doc.get("extraction_status", "not_started")
+        if extraction_status == "completed":
+            continue
+
+        transcript_status = doc.get("transcript_status", "missing")
+        discovered_at = doc.get("discovered_at")
+        last_seen_at = doc.get("last_seen_at")
+        is_new = bool(discovered_at and last_seen_at and discovered_at == last_seen_at)
+        retry_at = doc.get("next_transcript_retry_at")
+        retry_due = retry_at is None or retry_at <= now
+        retry_eligible = retry_pending_transcripts and transcript_status in {"missing", "requested", "failed"} and retry_due
+        extraction_retry_eligible = retry_failed_extractions and extraction_status in {"failed", "in_progress"}
+
+        if sync_new_only:
+            if extraction_status != "not_started" or not is_new:
+                continue
+            if max_new_videos is not None and new_count >= max_new_videos:
+                continue
+            eligible.append(doc)
+            new_count += 1
+            continue
+
+        if extraction_status == "not_started":
+            if max_new_videos is None or new_count < max_new_videos:
+                eligible.append(doc)
+                new_count += 1
+            continue
+
+        if retry_eligible or extraction_retry_eligible:
+            eligible.append(doc)
+
+    eligible.sort(
+        key=lambda doc: (
+            doc.get("published_at") is None,
+            doc.get("published_at") or doc.get("last_seen_at") or doc.get("discovered_at"),
+        ),
+        reverse=True,
+    )
+    return eligible
 
 
 def upsert_setup(setup: TradeSetup, collection: Collection) -> str:

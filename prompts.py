@@ -192,14 +192,27 @@ STOP LOSS REQUIREMENTS:
 - The only exception is if the analyst explicitly says "I have no stop loss" or the transcript shows the analyst is watching without a defined risk level.
 
 Examples of valid conditional setups:
-- "If Bitcoin closes a weekly candle above $76k, I'll be looking for longs toward $85k with a stop at $72k" -> conditional_accept
+- "If Bitcoin closes a weekly candle above $76k, I'll be looking for longs toward $85k" -> conditional_accept
 - "I'm waiting for a break above $85k with volume before considering longs, stop below $83k" -> conditional_accept
 - "The next opportunity would be a retest of $70.5k support, stop at $69k" -> conditional_accept (if already positioned)
 
-Examples of setups to REJECT (missing stop loss):
-- "If Bitcoin closes above $76k, I'm looking for longs toward $85k" (no stop mentioned) -> reject
-- "I'm watching $70k as a potential buy zone, would look long" (no stop) -> reject
-- Any setup where entry is defined but stop loss is null or "unknown" -> reject
+SETUPS WITHOUT STOP LOSS:
+- A setup WITHOUT stop loss but WITH explicit trigger conditions should be marked "conditional_accept" (stored as MONITORING for manual review).
+- A setup WITHOUT stop loss AND WITHOUT trigger conditions should be marked "reject".
+- The pipeline's deterministic validation layer will place stop-loss-less setups into MONITORING status for your review.
+
+STOP LOSS REQUIREMENTS:
+- A setup with a stop loss price gets full marks for trade structure.
+- A setup without a stop loss is NOT automatically rejected — it is accepted as "conditional_accept" and placed in MONITORING for manual verification.
+- Setups in MONITORING status are visible in the database for manual activation but are NOT auto-executed by the trading engine.
+
+Examples of valid conditional setups (no stop loss, with triggers):
+- "If Bitcoin closes above $76k, I'm looking for longs toward $85k" (no stop mentioned, has trigger) -> conditional_accept
+- "I'm watching $70k as a potential buy zone, would look long" (no stop, has trigger) -> conditional_accept
+
+Examples of setups to REJECT (no stop, no trigger):
+- "I think Bitcoin might go up" (no stop, no trigger) -> reject
+- "The support zone is around $70k" (no stop, no trigger) -> reject
 
 Examples of invalid commentary to reject:
 - "I think Bitcoin might go up eventually" -> reject (no specific trigger)

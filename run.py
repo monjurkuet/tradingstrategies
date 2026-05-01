@@ -22,13 +22,29 @@ import logging
 import sys
 from datetime import datetime
 from pathlib import Path
+from uuid import uuid4
 
 from analyze_transcript import analyze_all_videos
 from config import ConfigError, format_redacted_config, load_config
-from fetch_videos import fetch_all_channels, fetch_videos_with_transcripts, reset_fetch_outcomes, get_fetch_outcomes
+from fetch_videos import (
+    fetch_sync_videos,
+    fetch_sync_videos_for_channel,
+    get_fetch_outcomes,
+    get_sync_outcomes,
+    reset_fetch_outcomes,
+    reset_sync_outcomes,
+)
 from market_filter import apply_market_filter
 from schema import SetupStatus
-from storage import expire_old_setups, get_stats, skip_out_of_scope_pending_setups, store_results
+from storage import (
+    expire_old_setups,
+    get_stats,
+    get_video_ledger_collection,
+    mark_extraction_completed,
+    reconcile_video_ledger_from_setups,
+    skip_out_of_scope_pending_setups,
+    store_results,
+)
 
 
 def setup_logging(level: str | None = "INFO"):
@@ -63,6 +79,11 @@ def export_to_json(results, output_path: str):
 
 
 def run_pipeline(args, config: dict):
+    run_id = getattr(args, "run_id", None) or uuid4().hex[:12]
+    if getattr(args, "videos_per_channel", None):
+        config = dict(config)
+        config["fetch"] = dict(config.get("fetch", {}))
+        config["fetch"]["videos_per_channel"] = int(args.videos_per_channel)
 
     extractor_config = config["llm"]["extractor"]
     judge_config = config["llm"]["judge"]
@@ -73,12 +94,26 @@ def run_pipeline(args, config: dict):
     print(f"  Extractor: {extractor_config['base_url']} ({extractor_config['model']})")
     print(f"  Judge:     {judge_config['base_url']} ({judge_config['model']})")
     print(f"  Limit: {config['fetch']['videos_per_channel']} videos per channel")
+    print(f"  Run ID:    {run_id}")
     print("="*60 + "\n")
 
     reset_fetch_outcomes()
+    reset_sync_outcomes()
+
+    # ── Phase 0: Ledger reconciliation ───────────────────────────────────────
+    try:
+        rec = reconcile_video_ledger_from_setups(config)
+        print(
+            "[ Phase 0 ] Reconciled video ledger from setups: "
+            f"{rec.get('videos_with_setups', 0)} videos with setups, "
+            f"{rec.get('ledger_rows_updated', 0)} rows updated, "
+            f"{rec.get('ledger_rows_inserted', 0)} rows inserted\n"
+        )
+    except Exception as exc:
+        print(f"WARNING: Phase 0 ledger reconciliation failed: {exc}\n")
 
     # ── Phase 1: Fetch videos & transcripts ──────────────────────────────────
-    print("[ Phase 1 ] Fetching videos and transcripts...")
+    print("[ Phase 1 ] Syncing videos and transcripts...")
 
     if args.channel:
         channels = [
@@ -92,28 +127,47 @@ def run_pipeline(args, config: dict):
 
         videos = []
         for ch in channels:
-            videos.extend(fetch_videos_with_transcripts(
-                channel_id=ch["channel_id"],
-                channel_title=ch["title"],
-                limit=config["fetch"]["videos_per_channel"],
-                api_base_url=config["api"]["youtube_base_url"],
-                api_key=config["api"].get("api_key"),
-                timeout=config["api"].get("timeout_seconds", 30),
+            videos.extend(fetch_sync_videos_for_channel(
+                config,
+                ch,
+                sync_new_only=getattr(args, "sync_new_only", True),
+                max_new_videos_per_channel=getattr(args, "max_new_videos_per_channel", None),
+                include_transcript_retries=getattr(args, "include_transcript_retries", False),
+                include_failed_analysis_retries=getattr(args, "include_failed_analysis_retries", False),
+                run_id=run_id,
             ))
     else:
-        videos = fetch_all_channels(config)
+        videos = fetch_sync_videos(
+            config,
+            sync_new_only=getattr(args, "sync_new_only", True),
+            include_transcript_retries=getattr(args, "include_transcript_retries", False),
+            include_failed_analysis_retries=getattr(args, "include_failed_analysis_retries", False),
+            max_new_videos_per_channel=getattr(args, "max_new_videos_per_channel", None),
+            run_id=run_id,
+        )
 
     if not videos:
         print("No videos with transcripts found. Exiting.")
         sys.exit(0)
 
     fetch_outcomes = get_fetch_outcomes()
+    sync_outcomes = get_sync_outcomes()
     print(f"  → {len(videos)} videos ready for analysis")
     print(
         f"  → fetch: {fetch_outcomes.get('transcript_ready', 0)} had transcript, "
         f"{fetch_outcomes.get('transcribed', 0)} transcribed on-demand, "
         f"{fetch_outcomes.get('transcription_failed', 0)} transcription failed, "
         f"{fetch_outcomes.get('no_transcript', 0)} no transcript\n"
+    )
+    print(
+        f"  → sync: {sync_outcomes.get('channels_sync_ok', 0)} channels synced, "
+        f"{sync_outcomes.get('channels_sync_failed', 0)} channels failed, "
+        f"{sync_outcomes.get('videos_discovered', 0)} discovered, "
+        f"{sync_outcomes.get('videos_known', 0)} known, "
+        f"{sync_outcomes.get('videos_selected', 0)} selected "
+        f"({sync_outcomes.get('videos_selected_new', 0)} new, {sync_outcomes.get('videos_retry_selected', 0)} retries), "
+        f"{sync_outcomes.get('videos_transcript_ready_for_analysis', 0)} transcript-ready, "
+        f"{sync_outcomes.get('videos_blocked_on_transcript', 0)} blocked on transcript\n"
     )
 
     # ── Phase 2: LLM analysis ─────────────────────────────────────────────────
@@ -150,6 +204,13 @@ def run_pipeline(args, config: dict):
     print("[ Phase 3 ] Storing setups in MongoDB...")
     counts = store_results(results, config)
     print(f"  → inserted: {counts['inserted']}, updated: {counts['updated']}, errors: {counts['errors']}\n")
+
+    try:
+        ledger = get_video_ledger_collection(config)
+        for result in results:
+            mark_extraction_completed(ledger, result.video_id, setup_count=len(result.setups), run_id=run_id)
+    except Exception as exc:
+        print(f"WARNING: Video ledger extraction update failed: {exc}\n")
 
     print("[ Phase 3.5 ] Enforcing trade scope...")
     try:
@@ -281,7 +342,13 @@ def main():
     parser = argparse.ArgumentParser(description="YouTube → Trade Setup Extraction Pipeline")
     parser.add_argument("--config", default=None, help="Path to pipeline.yaml")
     parser.add_argument("--channel", default=None, help="Only process one channel (by handle or title)")
+    parser.add_argument("--videos-per-channel", type=int, default=None, help="Override videos per channel for this run")
     parser.add_argument("--dry-run", action="store_true", help="Skip storage, just print results")
+    parser.set_defaults(sync_new_only=True)
+    parser.add_argument("--sync-new-only", action="store_true", help="Only process latest unseen uploads (default)")
+    parser.add_argument("--include-transcript-retries", action="store_true", help="Include transcript retry backlog in selection")
+    parser.add_argument("--include-failed-analysis-retries", action="store_true", help="Include failed/in-progress analysis retry backlog in selection")
+    parser.add_argument("--max-new-videos-per-channel", type=int, default=None, help="Cap brand-new uploads selected per channel")
     parser.add_argument("--export", default=None, action="store_true",
                         help="Export results to JSON file (default: from output.export_json in config)")
     parser.add_argument("--check-config", action="store_true", help="Validate resolved config and exit")

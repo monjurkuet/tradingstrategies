@@ -19,8 +19,20 @@ class RunCliTests(unittest.TestCase):
         channel: str | None = None,
         dry_run: bool = False,
         export: bool = False,
+        sync_new_only: bool = True,
+        max_new_videos_per_channel: int | None = None,
+        include_transcript_retries: bool = False,
+        include_failed_analysis_retries: bool = False,
     ) -> argparse.Namespace:
-        return argparse.Namespace(channel=channel, dry_run=dry_run, export=export)
+        return argparse.Namespace(
+            channel=channel,
+            dry_run=dry_run,
+            export=export,
+            sync_new_only=sync_new_only,
+            max_new_videos_per_channel=max_new_videos_per_channel,
+            include_transcript_retries=include_transcript_retries,
+            include_failed_analysis_retries=include_failed_analysis_retries,
+        )
 
     def make_config(self, *, channels: list[dict] | None = None) -> dict:
         return {
@@ -142,7 +154,7 @@ class RunCliTests(unittest.TestCase):
         stdout = io.StringIO()
 
         with (
-            patch("run.fetch_all_channels", return_value=videos) as fetch_all_channels,
+            patch("run.fetch_sync_videos", return_value=videos) as fetch_sync_videos,
             patch("run.analyze_all_videos", return_value=results) as analyze_all_videos,
             patch("run._print_summary") as print_summary,
             patch("run.export_to_json") as export_to_json,
@@ -154,7 +166,14 @@ class RunCliTests(unittest.TestCase):
         ):
             run.run_pipeline(args, config)
 
-        fetch_all_channels.assert_called_once_with(config)
+        fetch_sync_videos.assert_called_once_with(
+            config,
+            sync_new_only=False,
+            include_transcript_retries=False,
+            include_failed_analysis_retries=False,
+            max_new_videos_per_channel=None,
+            run_id=unittest.mock.ANY,
+        )
         analyze_all_videos.assert_called_once_with(videos, config)
         print_summary.assert_called_once_with(results, config)
         export_to_json.assert_called_once_with(results, config["output"]["export_path"])
@@ -191,7 +210,7 @@ class RunCliTests(unittest.TestCase):
         videos = [SimpleNamespace(video_id="video-1")]
 
         with (
-            patch("run.fetch_all_channels", return_value=videos),
+            patch("run.fetch_sync_videos", return_value=videos),
             patch("run.analyze_all_videos", return_value=results),
             patch("run.apply_market_filter", return_value={
                 "market_filtered_total": 1,
@@ -225,7 +244,7 @@ class RunCliTests(unittest.TestCase):
         stdout = io.StringIO()
 
         with (
-            patch("run.fetch_all_channels", return_value=videos) as fetch_all_channels,
+            patch("run.fetch_sync_videos", return_value=videos) as fetch_sync_videos,
             patch("run.analyze_all_videos", return_value=results) as analyze_all_videos,
             patch("run.store_results", return_value={"inserted": 1, "updated": 0, "errors": 0}) as store_results,
             patch("run.skip_out_of_scope_pending_setups", side_effect=RuntimeError("scope unavailable")) as skip_out_of_scope_pending_setups,
@@ -237,7 +256,14 @@ class RunCliTests(unittest.TestCase):
         ):
             run.run_pipeline(args, config)
 
-        fetch_all_channels.assert_called_once_with(config)
+        fetch_sync_videos.assert_called_once_with(
+            config,
+            sync_new_only=False,
+            include_transcript_retries=False,
+            include_failed_analysis_retries=False,
+            max_new_videos_per_channel=None,
+            run_id=unittest.mock.ANY,
+        )
         analyze_all_videos.assert_called_once_with(videos, config)
         store_results.assert_called_once_with(results, config)
         skip_out_of_scope_pending_setups.assert_called_once_with(config)
@@ -262,8 +288,8 @@ class RunCliTests(unittest.TestCase):
         results = [self.make_result(video_id="video-1", setup_count=1, actionable=1)]
 
         with (
-            patch("run.fetch_videos_with_transcripts", return_value=videos) as fetch_videos_with_transcripts,
-            patch("run.fetch_all_channels") as fetch_all_channels,
+            patch("run.fetch_sync_videos_for_channel", return_value=videos) as fetch_sync_videos_for_channel,
+            patch("run.fetch_sync_videos") as fetch_sync_videos,
             patch("run.analyze_all_videos", return_value=results) as analyze_all_videos,
             patch("run.store_results", return_value={"inserted": 1, "updated": 2, "errors": 0}) as store_results,
             patch("run.skip_out_of_scope_pending_setups", return_value=3) as skip_out_of_scope_pending_setups,
@@ -275,14 +301,19 @@ class RunCliTests(unittest.TestCase):
         ):
             run.run_pipeline(args, config)
 
-        fetch_all_channels.assert_not_called()
-        fetch_videos_with_transcripts.assert_called_once_with(
-            channel_id="channel-1",
-            channel_title="Channel One",
-            limit=config["fetch"]["videos_per_channel"],
-            api_base_url=config["api"]["youtube_base_url"],
-            api_key=config["api"].get("api_key"),
-            timeout=config["api"].get("timeout_seconds", 30),
+        fetch_sync_videos.assert_not_called()
+        fetch_sync_videos_for_channel.assert_called_once_with(
+            config,
+            {
+                "channel_id": "channel-1",
+                "handle": "ECKrown",
+                "title": "Channel One",
+            },
+            sync_new_only=False,
+            include_transcript_retries=False,
+            include_failed_analysis_retries=False,
+            max_new_videos_per_channel=None,
+            run_id=unittest.mock.ANY,
         )
         analyze_all_videos.assert_called_once_with(videos, config)
         store_results.assert_called_once_with(results, config)
@@ -298,7 +329,7 @@ class RunCliTests(unittest.TestCase):
         stdout = io.StringIO()
 
         with (
-            patch("run.fetch_all_channels", return_value=[]) as fetch_all_channels,
+            patch("run.fetch_sync_videos", return_value=[]) as fetch_sync_videos,
             patch("run.analyze_all_videos") as analyze_all_videos,
             patch("run.store_results") as store_results,
             redirect_stdout(stdout),
@@ -307,7 +338,14 @@ class RunCliTests(unittest.TestCase):
                 run.run_pipeline(args, config)
 
         self.assertEqual(exc.exception.code, 0)
-        fetch_all_channels.assert_called_once_with(config)
+        fetch_sync_videos.assert_called_once_with(
+            config,
+            sync_new_only=False,
+            include_transcript_retries=False,
+            include_failed_analysis_retries=False,
+            max_new_videos_per_channel=None,
+            run_id=unittest.mock.ANY,
+        )
         analyze_all_videos.assert_not_called()
         store_results.assert_not_called()
         self.assertIn("No videos with transcripts found. Exiting.", stdout.getvalue())

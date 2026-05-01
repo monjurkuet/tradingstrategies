@@ -6,10 +6,18 @@ from unittest.mock import patch
 
 from schema import AssetInfo, Direction, PriceEntry, ReviewVerdict, SetupStatus, SourceInfo, StopLoss, TakeProfit, Timeframe, TradeSetup
 from storage import (
+    ensure_video_ledger_indexes,
     expire_old_setups,
     get_pending_setups,
+    get_video_ledger_collection,
+    mark_extraction_completed,
+    mark_transcript_failed,
+    mark_transcript_ready,
+    mark_transcript_requested,
     skip_out_of_scope_pending_setups,
+    select_videos_for_sync,
     upsert_setup,
+    upsert_discovered_video,
 )
 from tests.fakes import FakeCollection, FakeUpdateResult
 
@@ -442,6 +450,103 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(eth_hit_tp["status"], SetupStatus.HIT_TP.value)
         self.assertEqual(eth_hit_tp["status_history"], [])
         self.assertEqual(eth_hit_tp["quality_issues"], [])
+
+    def test_video_ledger_upsert_and_selection_tracks_new_and_retryable_videos(self) -> None:
+        collection = FakeCollection()
+        ensure_video_ledger_indexes(collection)
+
+        inserted = upsert_discovered_video(
+            {
+                "video_id": "video-new",
+                "channel_id": "channel-1",
+                "channel_title": "Channel One",
+                "title": "Fresh upload",
+                "published_at": "2026-04-15T10:00:00",
+                "video_url": "https://youtube.com/watch?v=video-new",
+            },
+            collection,
+            run_id="run-1",
+        )
+        self.assertEqual(inserted, "inserted")
+
+        # Re-seeing the same video should refresh last_seen without duplicating the doc.
+        updated = upsert_discovered_video(
+            {
+                "video_id": "video-new",
+                "channel_id": "channel-1",
+                "channel_title": "Channel One",
+                "title": "Fresh upload",
+                "published_at": "2026-04-15T10:00:00",
+                "video_url": "https://youtube.com/watch?v=video-new",
+            },
+            collection,
+            run_id="run-2",
+        )
+        self.assertEqual(updated, "updated")
+
+        upsert_discovered_video(
+            {
+                "video_id": "video-fresh",
+                "channel_id": "channel-1",
+                "channel_title": "Channel One",
+                "title": "Brand new upload",
+                "published_at": "2026-04-15T11:00:00",
+                "video_url": "https://youtube.com/watch?v=video-fresh",
+            },
+            collection,
+            run_id="run-4",
+        )
+
+        upsert_discovered_video(
+            {
+                "video_id": "video-retry",
+                "channel_id": "channel-1",
+                "channel_title": "Channel One",
+                "title": "Retry upload",
+                "published_at": "2026-04-14T10:00:00",
+                "video_url": "https://youtube.com/watch?v=video-retry",
+            },
+            collection,
+            run_id="run-3",
+        )
+        mark_transcript_failed(collection, "video-retry", reason="preflight restriction", run_id="run-3")
+
+        new_docs = select_videos_for_sync(collection, channel_id="channel-1", sync_new_only=True)
+        self.assertEqual([doc["video_id"] for doc in new_docs], ["video-fresh"])
+
+        retry_docs = select_videos_for_sync(collection, channel_id="channel-1", sync_new_only=False)
+        self.assertEqual([doc["video_id"] for doc in retry_docs], ["video-retry"])
+
+        ledger_doc = collection.find_one({"video_id": "video-retry"})
+        self.assertEqual(ledger_doc["transcript_status"], "failed")
+        self.assertEqual(ledger_doc["transcript_retry_count"], 1)
+        self.assertEqual(ledger_doc["transcript_failure_reason"], "preflight restriction")
+
+    def test_transcript_state_helpers_update_ledger_fields(self) -> None:
+        collection = FakeCollection()
+        upsert_discovered_video(
+            {
+                "video_id": "video-state",
+                "channel_id": "channel-1",
+                "channel_title": "Channel One",
+                "title": "Stateful upload",
+                "published_at": "2026-04-15T10:00:00",
+                "video_url": "https://youtube.com/watch?v=video-state",
+            },
+            collection,
+            run_id="run-1",
+        )
+
+        mark_transcript_requested(collection, "video-state", job_id="job-1", run_id="run-1")
+        mark_transcript_ready(collection, "video-state", transcript_length=240, run_id="run-1")
+        mark_extraction_completed(collection, "video-state", setup_count=2, run_id="run-1")
+
+        doc = collection.find_one({"video_id": "video-state"})
+        self.assertEqual(doc["transcript_status"], "ready")
+        self.assertEqual(doc["transcript_length"], 240)
+        self.assertEqual(doc["extraction_status"], "completed")
+        self.assertEqual(doc["setup_count"], 2)
+
 
 class SetupIdCollisionResistanceTests(unittest.TestCase):
     """Test that TradeSetup._compute_id() is collision-resistant for distinct setups.

@@ -234,6 +234,10 @@ def mark_review_conditional_accepted(setup: TradeSetup, reason: str) -> TradeSet
     setup.status = new_status
     setup.setup_type = "conditional"
     setup.judge_verdict = verdict
+    setup.quality_issues.append(QualityIssue(
+        code="monitoring_no_stop_loss",
+        message="Conditional setup without defined stop loss — stored as MONITORING for manual review.",
+    ))
     setup.status_history.append(
         StatusHistoryEntry(
             timestamp=datetime.utcnow(),
