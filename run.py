@@ -134,11 +134,18 @@ def run_pipeline(args, config: dict):
                 max_new_videos_per_channel=getattr(args, "max_new_videos_per_channel", None),
                 include_transcript_retries=getattr(args, "include_transcript_retries", False),
                 include_failed_analysis_retries=getattr(args, "include_failed_analysis_retries", False),
+                sync_mode=getattr(args, "sync_mode", "recent"),
+                sync_max_videos=getattr(args, "sync_max_videos", None),
                 run_id=run_id,
             ))
     else:
+        config_for_sync = dict(config)
+        config_for_sync["sync"] = dict(config.get("sync", {}))
+        config_for_sync["sync"]["mode"] = getattr(args, "sync_mode", config_for_sync["sync"].get("mode", "recent"))
+        if getattr(args, "sync_max_videos", None) is not None:
+            config_for_sync["sync"]["max_videos_per_channel"] = int(args.sync_max_videos)
         videos = fetch_sync_videos(
-            config,
+            config_for_sync,
             sync_new_only=getattr(args, "sync_new_only", True),
             include_transcript_retries=getattr(args, "include_transcript_retries", False),
             include_failed_analysis_retries=getattr(args, "include_failed_analysis_retries", False),
@@ -348,6 +355,8 @@ def main():
     parser.add_argument("--sync-new-only", action="store_true", help="Only process latest unseen uploads (default)")
     parser.add_argument("--include-transcript-retries", action="store_true", help="Include transcript retry backlog in selection")
     parser.add_argument("--include-failed-analysis-retries", action="store_true", help="Include failed/in-progress analysis retry backlog in selection")
+    parser.add_argument("--sync-mode", choices=["recent", "all"], default="recent", help="Upstream tracked-channel sync mode")
+    parser.add_argument("--sync-max-videos", type=int, default=None, help="Max videos per channel when sync mode is all")
     parser.add_argument("--max-new-videos-per-channel", type=int, default=None, help="Cap brand-new uploads selected per channel")
     parser.add_argument("--export", default=None, action="store_true",
                         help="Export results to JSON file (default: from output.export_json in config)")

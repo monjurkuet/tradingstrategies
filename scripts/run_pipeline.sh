@@ -50,6 +50,8 @@ LOG_LEVEL="INFO"
 RUN_CONFIG_PATH=""
 INCLUDE_TRANSCRIPT_RETRIES=""
 INCLUDE_FAILED_ANALYSIS_RETRIES=""
+SYNC_MODE="recent"
+SYNC_MAX_VIDEOS=""
 
 # ── parse args ────────────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
@@ -81,6 +83,14 @@ while [[ $# -gt 0 ]]; do
         --include-failed-analysis-retries)
             INCLUDE_FAILED_ANALYSIS_RETRIES="true"
             shift
+            ;;
+        --sync-mode)
+            SYNC_MODE="$2"
+            shift 2
+            ;;
+        --sync-max-videos)
+            SYNC_MAX_VIDEOS="$2"
+            shift 2
             ;;
         --help|-h)
             grep "^#" "${BASH_SOURCE[0]}" | sed 's/^# //; s/^#//' | head -20
@@ -166,6 +176,7 @@ if [[ -n "$CHANNEL" ]]; then
     PY_RUN_ARGS+=(--channel "$CHANNEL")
 fi
 PY_RUN_ARGS+=(--log-level "$LOG_LEVEL")
+PY_RUN_ARGS+=(--sync-mode "$SYNC_MODE")
 if [[ -n "$VIDEOS_PER_CHANNEL" ]]; then
     PY_RUN_ARGS+=(--videos-per-channel "$VIDEOS_PER_CHANNEL")
 fi
@@ -180,6 +191,9 @@ if [[ -n "$INCLUDE_TRANSCRIPT_RETRIES" ]]; then
 fi
 if [[ -n "$INCLUDE_FAILED_ANALYSIS_RETRIES" ]]; then
     PY_RUN_ARGS+=(--include-failed-analysis-retries)
+fi
+if [[ -n "$SYNC_MAX_VIDEOS" ]]; then
+    PY_RUN_ARGS+=(--sync-max-videos "$SYNC_MAX_VIDEOS")
 fi
 
 # ── run pipeline ──────────────────────────────────────────────────────────────

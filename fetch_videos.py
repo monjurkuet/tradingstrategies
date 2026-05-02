@@ -138,6 +138,18 @@ class YouTubeAPIClient:
             logger.error(f"Error fetching videos for {channel_id}: {e}")
             return []
 
+    def sync_channel(self, channel_id: str, mode: str = "recent", max_videos: int | None = None) -> dict:
+        """Trigger upstream tracked-channel sync before listing videos."""
+        url = f"{self.base_url}/api/v1/channels/{channel_id}/sync"
+        params: dict[str, object] = {"mode": mode}
+        if max_videos is not None:
+            params["max_videos"] = int(max_videos)
+        client = self._get_client()
+        resp = client.post(url, params=params, headers=self._headers())
+        resp.raise_for_status()
+        data = resp.json()
+        return data if isinstance(data, dict) else {"raw": data}
+
     def get_transcript(self, video_id: str) -> Optional[dict]:
         """
         Retrieve transcript for a video.
@@ -379,6 +391,8 @@ def fetch_sync_videos_for_channel(
     max_new_videos_per_channel: int | None = None,
     include_transcript_retries: bool = False,
     include_failed_analysis_retries: bool = False,
+    sync_mode: str = "recent",
+    sync_max_videos: int | None = None,
     run_id: str | None = None,
 ) -> list[VideoWithTranscript]:
     """Discover, persist, and resolve transcript-backed videos for one channel."""
@@ -392,6 +406,13 @@ def fetch_sync_videos_for_channel(
     channel_title = channel["title"]
 
     client = YouTubeAPIClient(api_url, api_key=api_key, timeout=config["api"].get("timeout_seconds", 30))
+    try:
+        client.sync_channel(channel_id, mode=sync_mode, max_videos=sync_max_videos)
+    except Exception as exc:
+        logger.warning(f"Channel sync failed for {channel_id}: {exc}")
+        _record_sync_outcome("channels_sync_failed")
+        return []
+
     try:
         videos = client.get_channel_videos(channel_id, limit=max(limit * 2, limit + 2))
     except Exception:
@@ -498,6 +519,8 @@ def fetch_sync_videos(config: dict, *, sync_new_only: bool = True, include_trans
                 max_new_videos_per_channel=max_new_videos_per_channel,
                 include_transcript_retries=include_transcript_retries,
                 include_failed_analysis_retries=include_failed_analysis_retries,
+                sync_mode=config.get("sync", {}).get("mode", "recent"),
+                sync_max_videos=config.get("sync", {}).get("max_videos_per_channel"),
                 run_id=run_id,
             )
         )

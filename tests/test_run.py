@@ -168,7 +168,7 @@ class RunCliTests(unittest.TestCase):
 
         fetch_sync_videos.assert_called_once_with(
             config,
-            sync_new_only=False,
+            sync_new_only=True,
             include_transcript_retries=False,
             include_failed_analysis_retries=False,
             max_new_videos_per_channel=None,
@@ -258,7 +258,7 @@ class RunCliTests(unittest.TestCase):
 
         fetch_sync_videos.assert_called_once_with(
             config,
-            sync_new_only=False,
+            sync_new_only=True,
             include_transcript_retries=False,
             include_failed_analysis_retries=False,
             max_new_videos_per_channel=None,
@@ -309,9 +309,11 @@ class RunCliTests(unittest.TestCase):
                 "handle": "ECKrown",
                 "title": "Channel One",
             },
-            sync_new_only=False,
+            sync_new_only=True,
             include_transcript_retries=False,
             include_failed_analysis_retries=False,
+            sync_mode="recent",
+            sync_max_videos=None,
             max_new_videos_per_channel=None,
             run_id=unittest.mock.ANY,
         )
@@ -340,7 +342,7 @@ class RunCliTests(unittest.TestCase):
         self.assertEqual(exc.exception.code, 0)
         fetch_sync_videos.assert_called_once_with(
             config,
-            sync_new_only=False,
+            sync_new_only=True,
             include_transcript_retries=False,
             include_failed_analysis_retries=False,
             max_new_videos_per_channel=None,

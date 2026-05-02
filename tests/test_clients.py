@@ -42,6 +42,23 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(kwargs["headers"]["X-API-Key"], "yt-secret")
             self.assertEqual(kwargs["json"], {"source": "https://youtube.com/watch?v=abc123"})
 
+    def test_sync_channel_uses_recent_mode_and_api_key(self) -> None:
+        with patch.object(YouTubeAPIClient, "_get_client") as mock_get_client:
+            mock_client = MagicMock()
+            mock_response = Mock()
+            mock_response.raise_for_status.return_value = None
+            mock_response.json.return_value = {"ok": True}
+            mock_client.post.return_value = mock_response
+            mock_get_client.return_value = mock_client
+
+            api = YouTubeAPIClient("https://youtube.example/api/v1", api_key="yt-secret")
+            api.sync_channel("channel-123", mode="recent")
+
+            args, kwargs = mock_client.post.call_args
+            self.assertIn("/api/v1/channels/channel-123/sync", args[0])
+            self.assertEqual(kwargs["params"]["mode"], "recent")
+            self.assertEqual(kwargs["headers"]["X-API-Key"], "yt-secret")
+
     @patch("fetch_videos.YouTubeAPIClient.poll_job_until_done", return_value=False)
     @patch("fetch_videos.YouTubeAPIClient.trigger_transcription", return_value="job-1")
     @patch("fetch_videos.YouTubeAPIClient.get_transcript")
