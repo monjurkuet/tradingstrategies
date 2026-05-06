@@ -89,11 +89,13 @@ def build_trade_setup(raw: dict, source: SourceInfo, config: dict) -> TradeSetup
         price = safe_float(target_raw.get("price"))
         if price is None:
             continue
-        targets.append(TakeProfit(
-            price=price,
-            label=str(target_raw.get("label", f"TP{len(targets)+1}")),
-            partial_exit_pct=safe_float(target_raw.get("partial_exit_pct")),
-        ))
+        targets.append(
+            TakeProfit(
+                price=price,
+                label=str(target_raw.get("label", f"TP{len(targets) + 1}")),
+                partial_exit_pct=safe_float(target_raw.get("partial_exit_pct")),
+            )
+        )
 
     stop_loss_raw = raw.get("stop_loss", {})
     if not isinstance(stop_loss_raw, dict):

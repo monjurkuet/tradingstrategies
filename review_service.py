@@ -14,7 +14,12 @@ import logging
 from typing import Callable, TYPE_CHECKING
 
 from asset_scope import get_allowed_trade_tickers
-from llm_utils import LLMClient, LLMResponseError, parse_json_object, get_role_max_tokens
+from llm_utils import (
+    LLMClient,
+    LLMResponseError,
+    parse_json_object,
+    get_role_max_tokens,
+)
 from prompts import (
     build_arbiter_prompt,
     build_judge_prompt,
@@ -63,7 +68,7 @@ def review_single_setup(
 ) -> TradeSetup:
     """
     Run the LLM review for a single setup.
-    
+
     This orchestrates the judge -> refiner -> arbiter flow:
     1. Judge evaluates the setup and provides verdict/score
     2. If judge says REVISE, refiner attempts to improve the setup
@@ -71,9 +76,10 @@ def review_single_setup(
     """
     review_config = config["review"]
     allowed_trade_tickers = get_allowed_trade_tickers(config)
-    
+
     # Build evidence packet for prompts
     from review_evidence import build_evidence_packet
+
     evidence_packet = build_evidence_packet(setup, source)
     setup_payload = build_setup_payload(setup)
 
@@ -91,10 +97,14 @@ def review_single_setup(
     except LLMResponseError as exc:
         return mark_review_unavailable(setup, metrics, f"judge parse failure: {exc}")
 
-    setup.review_trace.append(make_trace_entry("judge", llm_clients["judge"].model, judge_payload))
+    setup.review_trace.append(
+        make_trace_entry("judge", llm_clients["judge"].model, judge_payload)
+    )
     setup.judge_assessments = parse_assessments(judge_payload.get("assessments"))
     setup.judge_score = clamp_score(judge_payload.get("overall_score"))
-    setup.judge_verdict = effective_judge_verdict(judge_payload, review_config, setup.setup_type)
+    setup.judge_verdict = effective_judge_verdict(
+        judge_payload, review_config, setup.setup_type
+    )
     extend_quality_issues_from_review(setup, judge_payload)
 
     if setup.judge_verdict == ReviewVerdict.REJECT:
@@ -104,7 +114,9 @@ def review_single_setup(
     if setup.judge_verdict == ReviewVerdict.CONDITIONAL_ACCEPT:
         # Conditional setups go to PENDING for monitoring, not SKIPPED
         metrics.judge_accept_count += 1
-        return mark_review_conditional_accepted(setup, "judge accepted as conditional setup")
+        return mark_review_conditional_accepted(
+            setup, "judge accepted as conditional setup"
+        )
 
     if setup.judge_verdict == ReviewVerdict.ACCEPT:
         setup.quality_gate_passed = True
@@ -119,25 +131,37 @@ def review_single_setup(
     for _ in range(max_refine_rounds):
         metrics.refine_called_count += 1
         refiner_raw = llm_clients["refiner"].chat(
-            build_refiner_prompt(evidence_packet, build_setup_payload(current_setup), judge_payload),
+            build_refiner_prompt(
+                evidence_packet, build_setup_payload(current_setup), judge_payload
+            ),
             max_tokens=get_role_max_tokens(config, "refiner"),
         )
         if not refiner_raw:
-            return mark_review_unavailable(current_setup, metrics, "refiner unavailable")
+            return mark_review_unavailable(
+                current_setup, metrics, "refiner unavailable"
+            )
 
         try:
             refiner_payload = parse_json_object(refiner_raw)
         except LLMResponseError as exc:
-            return mark_review_unavailable(current_setup, metrics, f"refiner parse failure: {exc}")
+            return mark_review_unavailable(
+                current_setup, metrics, f"refiner parse failure: {exc}"
+            )
 
-        current_setup.review_trace.append(make_trace_entry("refiner", llm_clients["refiner"].model, refiner_payload))
+        current_setup.review_trace.append(
+            make_trace_entry("refiner", llm_clients["refiner"].model, refiner_payload)
+        )
         if refiner_payload.get("setup") is None:
-            return mark_review_rejected(current_setup, refiner_payload.get("summary", "refiner rejected setup"))
+            return mark_review_rejected(
+                current_setup, refiner_payload.get("summary", "refiner rejected setup")
+            )
 
         try:
             revised_setup = build_trade_setup(refiner_payload["setup"], source, config)
         except Exception as exc:
-            return mark_review_unavailable(current_setup, metrics, f"refiner build failure: {exc}")
+            return mark_review_unavailable(
+                current_setup, metrics, f"refiner build failure: {exc}"
+            )
 
         inherit_review_metadata(current_setup, revised_setup)
         revised_setup.evidence_excerpt = extract_evidence_excerpt(
@@ -146,47 +170,72 @@ def review_single_setup(
             int(review_config.get("evidence_window_chars", 1200)),
         )
         revised_setup.review_trace = list(current_setup.review_trace)
-        revised_setup.review_trace.append(make_trace_entry("refiner_output", llm_clients["refiner"].model, refiner_payload))
+        revised_setup.review_trace.append(
+            make_trace_entry(
+                "refiner_output", llm_clients["refiner"].model, refiner_payload
+            )
+        )
         extend_quality_issues_from_review(revised_setup, refiner_payload)
 
         structural_issues = apply_structural_validation(revised_setup, config)
         if structural_issues:
-            return mark_review_rejected(revised_setup, "refined setup failed deterministic validation")
+            return mark_review_rejected(
+                revised_setup, "refined setup failed deterministic validation"
+            )
 
         if apply_requirement_filters(
             revised_setup,
             min_confidence=config["extraction"].get("min_confidence", 2),
             require_entry=config["extraction"].get("require_entry", True),
             require_condition=config["extraction"].get("require_condition", True),
-            require_known_asset=config.get("quality", {}).get("require_known_asset", True),
+            require_known_asset=config.get("quality", {}).get(
+                "require_known_asset", True
+            ),
             allowed_tickers=allowed_trade_tickers,
         ):
-            return mark_review_rejected(revised_setup, "refined setup failed actionability requirements")
+            return mark_review_rejected(
+                revised_setup, "refined setup failed actionability requirements"
+            )
 
         # Call arbiter
         metrics.arbiter_called_count += 1
         arbiter_raw = llm_clients["arbiter"].chat(
-            build_arbiter_prompt(evidence_packet, setup_payload, build_setup_payload(revised_setup), judge_payload),
+            build_arbiter_prompt(
+                evidence_packet,
+                setup_payload,
+                build_setup_payload(revised_setup),
+                judge_payload,
+            ),
             max_tokens=get_role_max_tokens(config, "arbiter"),
         )
         if not arbiter_raw:
-            return mark_review_unavailable(revised_setup, metrics, "arbiter unavailable")
+            return mark_review_unavailable(
+                revised_setup, metrics, "arbiter unavailable"
+            )
 
         try:
             arbiter_payload = parse_json_object(arbiter_raw)
         except LLMResponseError as exc:
-            return mark_review_unavailable(revised_setup, metrics, f"arbiter parse failure: {exc}")
+            return mark_review_unavailable(
+                revised_setup, metrics, f"arbiter parse failure: {exc}"
+            )
 
-        revised_setup.review_trace.append(make_trace_entry("arbiter", llm_clients["arbiter"].model, arbiter_payload))
+        revised_setup.review_trace.append(
+            make_trace_entry("arbiter", llm_clients["arbiter"].model, arbiter_payload)
+        )
         if normalize_verdict(arbiter_payload.get("verdict")) == ReviewVerdict.ACCEPT:
             revised_setup.quality_gate_passed = True
             revised_setup.judge_verdict = ReviewVerdict.ACCEPT
             transition_status_on_accept(revised_setup)
             return revised_setup
 
-        return mark_review_rejected(revised_setup, arbiter_payload.get("summary", "arbiter rejected setup"))
+        return mark_review_rejected(
+            revised_setup, arbiter_payload.get("summary", "arbiter rejected setup")
+        )
 
-    return mark_review_rejected(current_setup, "review could not produce an acceptable setup")
+    return mark_review_rejected(
+        current_setup, "review could not produce an acceptable setup"
+    )
 
 
 def mark_review_rejected(setup: TradeSetup, reason: str) -> TradeSetup:
@@ -234,10 +283,12 @@ def mark_review_conditional_accepted(setup: TradeSetup, reason: str) -> TradeSet
     setup.status = new_status
     setup.setup_type = "conditional"
     setup.judge_verdict = verdict
-    setup.quality_issues.append(QualityIssue(
-        code="monitoring_no_stop_loss",
-        message="Conditional setup without defined stop loss — stored as MONITORING for manual review.",
-    ))
+    setup.quality_issues.append(
+        QualityIssue(
+            code="monitoring_no_stop_loss",
+            message="Conditional setup without defined stop loss — stored as MONITORING for manual review.",
+        )
+    )
     setup.status_history.append(
         StatusHistoryEntry(
             timestamp=datetime.utcnow(),
@@ -250,7 +301,9 @@ def mark_review_conditional_accepted(setup: TradeSetup, reason: str) -> TradeSet
     return setup
 
 
-def mark_review_unavailable(setup: TradeSetup, metrics: ExtractionMetrics, reason: str) -> TradeSetup:
+def mark_review_unavailable(
+    setup: TradeSetup, metrics: ExtractionMetrics, reason: str
+) -> TradeSetup:
     """Mark a setup as review unavailable, updating status, metrics, and history."""
     metrics.review_failure_count += 1
     old_status = setup.status
@@ -305,10 +358,12 @@ def extend_quality_issues_from_review(setup: TradeSetup, payload: dict) -> None:
         return
     summary = str(payload.get("summary", "")).strip()
     for code in issue_codes:
-        setup.quality_issues.append(QualityIssue(
-            code=str(code),
-            message=summary or f"Review flagged issue: {code}",
-        ))
+        setup.quality_issues.append(
+            QualityIssue(
+                code=str(code),
+                message=summary or f"Review flagged issue: {code}",
+            )
+        )
 
 
 def build_setup_payload(setup: TradeSetup) -> dict:

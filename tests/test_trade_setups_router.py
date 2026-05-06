@@ -21,7 +21,9 @@ class TradeSetupsRouterTests(unittest.TestCase):
 
         collection = FakeCollection(documents)
         self.collection = collection
-        collection_patcher = patch("trade_setups_router.get_collection", return_value=collection)
+        collection_patcher = patch(
+            "trade_setups_router.get_collection", return_value=collection
+        )
         collection_patcher.start()
         self.addCleanup(collection_patcher.stop)
         return client
@@ -63,7 +65,9 @@ class TradeSetupsRouterTests(unittest.TestCase):
                 "zone_low": None if zone_low is None else float(zone_low),
                 "zone_high": None if zone_high is None else float(zone_high),
             },
-            "targets": [{"price": float(target_price), "label": "TP1", "partial_exit_pct": None}],
+            "targets": [
+                {"price": float(target_price), "label": "TP1", "partial_exit_pct": None}
+            ],
             "stop_loss": {"price": float(stop_price), "percent": None},
             "trigger_conditions": [f"trigger {setup_id}"],
             "validation_conditions": [f"validation {setup_id}"],
@@ -238,7 +242,10 @@ class TradeSetupsRouterTests(unittest.TestCase):
         response = client.get("/api/v1/trade-setups/")
 
         self.assertEqual(response.status_code, 200)
-        expected_docs = [deepcopy(doc) for doc in [documents[3], documents[2], documents[0], documents[1]]]
+        expected_docs = [
+            deepcopy(doc)
+            for doc in [documents[3], documents[2], documents[0], documents[1]]
+        ]
         for doc in expected_docs:
             doc.pop("_id", None)
         self.assertEqual(
@@ -318,9 +325,21 @@ class TradeSetupsRouterTests(unittest.TestCase):
         client = self.make_client(documents)
 
         cases = [
-            ("ticker", "/api/v1/trade-setups/?ticker=btc", ["btc-short-failed-quality", "btc-long-pending"]),
-            ("direction", "/api/v1/trade-setups/?direction=SHORT", ["btc-short-failed-quality", "eth-short-pending"]),
-            ("channel", "/api/v1/trade-setups/?channel=alpha-id", ["sol-watch-review", "btc-long-pending"]),
+            (
+                "ticker",
+                "/api/v1/trade-setups/?ticker=btc",
+                ["btc-short-failed-quality", "btc-long-pending"],
+            ),
+            (
+                "direction",
+                "/api/v1/trade-setups/?direction=SHORT",
+                ["btc-short-failed-quality", "eth-short-pending"],
+            ),
+            (
+                "channel",
+                "/api/v1/trade-setups/?channel=alpha-id",
+                ["sol-watch-review", "btc-long-pending"],
+            ),
         ]
 
         for name, path, expected_ids in cases:
@@ -338,8 +357,16 @@ class TradeSetupsRouterTests(unittest.TestCase):
         client = self.make_client(self.make_list_contract_documents())
 
         cases = [
-            ("pending", "/api/v1/trade-setups/?status=pending", ["btc-short-failed-quality", "btc-long-pending", "eth-short-pending"]),
-            ("pending_review", "/api/v1/trade-setups/?status=pending_review", ["sol-watch-review"]),
+            (
+                "pending",
+                "/api/v1/trade-setups/?status=pending",
+                ["btc-short-failed-quality", "btc-long-pending", "eth-short-pending"],
+            ),
+            (
+                "pending_review",
+                "/api/v1/trade-setups/?status=pending_review",
+                ["sol-watch-review"],
+            ),
         ]
 
         for status, path, expected_ids in cases:
@@ -360,8 +387,16 @@ class TradeSetupsRouterTests(unittest.TestCase):
         client = self.make_client(self.make_list_contract_documents())
 
         cases = [
-            (True, "/api/v1/trade-setups/?quality_gate_passed=true", ["sol-watch-review", "btc-long-pending", "eth-short-pending"]),
-            (False, "/api/v1/trade-setups/?quality_gate_passed=false", ["btc-short-failed-quality"]),
+            (
+                True,
+                "/api/v1/trade-setups/?quality_gate_passed=true",
+                ["sol-watch-review", "btc-long-pending", "eth-short-pending"],
+            ),
+            (
+                False,
+                "/api/v1/trade-setups/?quality_gate_passed=false",
+                ["btc-short-failed-quality"],
+            ),
         ]
 
         for quality_gate_passed, path, expected_ids in cases:
@@ -497,7 +532,9 @@ class TradeSetupsRouterTests(unittest.TestCase):
                         "direction": "long",
                         "entry_price": 50000.0,
                         "entry_zone": [49500.0, 50500.0],
-                        "targets": [{"price": 52000.0, "label": "TP1", "partial_exit_pct": None}],
+                        "targets": [
+                            {"price": 52000.0, "label": "TP1", "partial_exit_pct": None}
+                        ],
                         "stop_loss_price": 49000.0,
                         "trigger_conditions": ["trigger btc-long-pending"],
                         "validation_conditions": ["validation btc-long-pending"],
@@ -514,7 +551,9 @@ class TradeSetupsRouterTests(unittest.TestCase):
                         "direction": "short",
                         "entry_price": 3200.0,
                         "entry_zone": [3150.0, 3250.0],
-                        "targets": [{"price": 3000.0, "label": "TP1", "partial_exit_pct": None}],
+                        "targets": [
+                            {"price": 3000.0, "label": "TP1", "partial_exit_pct": None}
+                        ],
                         "stop_loss_price": 3300.0,
                         "trigger_conditions": ["trigger eth-short-pending"],
                         "validation_conditions": ["validation eth-short-pending"],
@@ -598,16 +637,26 @@ class TradeSetupsRouterTests(unittest.TestCase):
 
         response = client.patch(
             "/api/v1/trade-setups/btc-long-pending/status",
-            json={"status": "not-a-status", "changed_by": "engine", "notes": "should fail"},
+            json={
+                "status": "not-a-status",
+                "changed_by": "engine",
+                "notes": "should fail",
+            },
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertTrue(response.json()["detail"].startswith("Invalid status: not-a-status. Valid: "))
+        self.assertTrue(
+            response.json()["detail"].startswith(
+                "Invalid status: not-a-status. Valid: "
+            )
+        )
         stored_doc = self.collection.find_one({"setup_id": "btc-long-pending"})
         self.assertEqual(stored_doc["status"], "pending")
         self.assertEqual(stored_doc["status_history"], [])
 
-    def test_update_status_appends_status_history_with_current_contract_shape(self) -> None:
+    def test_update_status_appends_status_history_with_current_contract_shape(
+        self,
+    ) -> None:
         client = self.make_client(
             [
                 self.make_doc(
@@ -691,8 +740,6 @@ class TradeSetupsRouterTests(unittest.TestCase):
         )
 
 
-
-
 class RouterValidatesLifecycleTransitionsTests(unittest.TestCase):
     """Test that router uses setup_state lifecycle helpers for validation."""
 
@@ -704,7 +751,9 @@ class RouterValidatesLifecycleTransitionsTests(unittest.TestCase):
 
         collection = FakeCollection(documents)
         self.collection = collection
-        collection_patcher = patch("trade_setups_router.get_collection", return_value=collection)
+        collection_patcher = patch(
+            "trade_setups_router.get_collection", return_value=collection
+        )
         collection_patcher.start()
         self.addCleanup(collection_patcher.stop)
         return client
@@ -756,16 +805,20 @@ class RouterValidatesLifecycleTransitionsTests(unittest.TestCase):
             "quality_issues": [],
         }
 
-    def test_update_status_rejects_invalid_transition_without_mutating_setup(self) -> None:
+    def test_update_status_rejects_invalid_transition_without_mutating_setup(
+        self,
+    ) -> None:
         """Test that router validates transitions using can_transition() helper."""
         # pending -> hit_tp is NOT a valid transition (must go through triggered/active)
-        client = self.make_client([
-            self.make_doc(
-                _id="mongo-btc-pending",
-                setup_id="btc-pending",
-                status="pending",
-            )
-        ])
+        client = self.make_client(
+            [
+                self.make_doc(
+                    _id="mongo-btc-pending",
+                    setup_id="btc-pending",
+                    status="pending",
+                )
+            ]
+        )
 
         response = client.patch(
             "/api/v1/trade-setups/btc-pending/status",
@@ -782,20 +835,26 @@ class RouterValidatesLifecycleTransitionsTests(unittest.TestCase):
     def test_update_status_allows_valid_transition(self) -> None:
         """Test that router allows valid transitions via can_transition() helper."""
         # pending -> triggered IS a valid transition
-        client = self.make_client([
-            self.make_doc(
-                _id="mongo-btc-pending",
-                setup_id="btc-pending",
-                status="pending",
-            )
-        ])
+        client = self.make_client(
+            [
+                self.make_doc(
+                    _id="mongo-btc-pending",
+                    setup_id="btc-pending",
+                    status="pending",
+                )
+            ]
+        )
 
         fixed_now = "2026-04-15T16:20:00"
         with patch("trade_setups_router.datetime") as mock_datetime:
             mock_datetime.utcnow.return_value.isoformat.return_value = fixed_now
             response = client.patch(
                 "/api/v1/trade-setups/btc-pending/status",
-                json={"status": "triggered", "changed_by": "engine", "notes": "trigger fired"},
+                json={
+                    "status": "triggered",
+                    "changed_by": "engine",
+                    "notes": "trigger fired",
+                },
             )
 
         self.assertEqual(response.status_code, 200)
@@ -803,13 +862,15 @@ class RouterValidatesLifecycleTransitionsTests(unittest.TestCase):
 
     def test_update_status_uses_can_transition_for_validation(self) -> None:
         """Test that router uses can_transition() helper for validation."""
-        client = self.make_client([
-            self.make_doc(
-                _id="mongo-active",
-                setup_id="btc-active",
-                status="active",
-            )
-        ])
+        client = self.make_client(
+            [
+                self.make_doc(
+                    _id="mongo-active",
+                    setup_id="btc-active",
+                    status="active",
+                )
+            ]
+        )
 
         # Test that the validation is actually using can_transition
         with patch("trade_setups_router.can_transition") as mock_can:
@@ -825,13 +886,15 @@ class RouterValidatesLifecycleTransitionsTests(unittest.TestCase):
 
     def test_update_status_uses_build_status_history_entry(self) -> None:
         """Test that router uses build_status_history_entry() helper."""
-        client = self.make_client([
-            self.make_doc(
-                _id="mongo-btc-pending",
-                setup_id="btc-pending",
-                status="pending",
-            )
-        ])
+        client = self.make_client(
+            [
+                self.make_doc(
+                    _id="mongo-btc-pending",
+                    setup_id="btc-pending",
+                    status="pending",
+                )
+            ]
+        )
 
         fixed_now = "2026-04-15T16:20:00"
         with patch("trade_setups_router.build_status_history_entry") as mock_build:
@@ -846,7 +909,11 @@ class RouterValidatesLifecycleTransitionsTests(unittest.TestCase):
                 mock_datetime.utcnow.return_value.isoformat.return_value = fixed_now
                 response = client.patch(
                     "/api/v1/trade-setups/btc-pending/status",
-                    json={"status": "triggered", "changed_by": "engine", "notes": "trigger fired"},
+                    json={
+                        "status": "triggered",
+                        "changed_by": "engine",
+                        "notes": "trigger fired",
+                    },
                 )
 
         self.assertEqual(response.status_code, 200)

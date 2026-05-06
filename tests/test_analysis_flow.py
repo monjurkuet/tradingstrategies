@@ -116,43 +116,75 @@ def make_judge_response(
 ) -> str:
     if assessments is None:
         assessments = [
-            {"criterion": "evidence_alignment", "score": 0.95, "rationale": "Directly supported."},
-            {"criterion": "commentary_vs_setup", "score": 0.95, "rationale": "Explicit setup."},
-            {"criterion": "trade_structure", "score": 0.95, "rationale": "Internally coherent."},
-            {"criterion": "price_plausibility", "score": 0.95, "rationale": "Plausible price scale."},
-            {"criterion": "actionability_completeness", "score": 0.95, "rationale": "Enough detail."},
+            {
+                "criterion": "evidence_alignment",
+                "score": 0.95,
+                "rationale": "Directly supported.",
+            },
+            {
+                "criterion": "commentary_vs_setup",
+                "score": 0.95,
+                "rationale": "Explicit setup.",
+            },
+            {
+                "criterion": "trade_structure",
+                "score": 0.95,
+                "rationale": "Internally coherent.",
+            },
+            {
+                "criterion": "price_plausibility",
+                "score": 0.95,
+                "rationale": "Plausible price scale.",
+            },
+            {
+                "criterion": "actionability_completeness",
+                "score": 0.95,
+                "rationale": "Enough detail.",
+            },
         ]
-    return json.dumps({
-        "verdict": verdict,
-        "overall_score": overall_score,
-        "assessments": assessments,
-        "issue_codes": issue_codes or [],
-        "summary": summary,
-    })
+    return json.dumps(
+        {
+            "verdict": verdict,
+            "overall_score": overall_score,
+            "assessments": assessments,
+            "issue_codes": issue_codes or [],
+            "summary": summary,
+        }
+    )
 
 
-def make_refiner_response(setup: dict | None, summary: str = "", issue_codes: list[str] | None = None) -> str:
-    return json.dumps({
-        "setup": setup,
-        "summary": summary,
-        "issue_codes": issue_codes or [],
-    })
+def make_refiner_response(
+    setup: dict | None, summary: str = "", issue_codes: list[str] | None = None
+) -> str:
+    return json.dumps(
+        {
+            "setup": setup,
+            "summary": summary,
+            "issue_codes": issue_codes or [],
+        }
+    )
 
 
-def make_arbiter_response(verdict: str, overall_score: float = 0.9, summary: str = "") -> str:
-    return json.dumps({
-        "verdict": verdict,
-        "overall_score": overall_score,
-        "issue_codes": [],
-        "summary": summary,
-    })
+def make_arbiter_response(
+    verdict: str, overall_score: float = 0.9, summary: str = ""
+) -> str:
+    return json.dumps(
+        {
+            "verdict": verdict,
+            "overall_score": overall_score,
+            "issue_codes": [],
+            "summary": summary,
+        }
+    )
 
 
 def make_reconciler_response(*decisions: dict, summary: str = "") -> str:
-    return json.dumps({
-        "decisions": list(decisions),
-        "summary": summary,
-    })
+    return json.dumps(
+        {
+            "decisions": list(decisions),
+            "summary": summary,
+        }
+    )
 
 
 class FakeLLMClient:
@@ -187,7 +219,10 @@ class AnalysisFlowTests(unittest.TestCase):
     def test_single_call_first_uses_one_request_below_threshold(self) -> None:
         config = make_config()
         transcript = "x" * 20000
-        llm_client = FakeLLMClient([make_response([make_setup()], "single call worked")], model="extractor-model")
+        llm_client = FakeLLMClient(
+            [make_response([make_setup()], "single call worked")],
+            model="extractor-model",
+        )
 
         with self.assertLogs("analyze_transcript", level="INFO") as logs:
             result = analyze_transcript(make_video(transcript), llm_client, config)
@@ -195,7 +230,9 @@ class AnalysisFlowTests(unittest.TestCase):
         self.assertEqual(len(llm_client.calls), 1)
         self.assertEqual(result.chunks_processed, 1)
         self.assertEqual(len(result.setups), 1)
-        self.assertNotIn("[Note: This is chunk", llm_client.calls[0]["messages"][1]["content"])
+        self.assertNotIn(
+            "[Note: This is chunk", llm_client.calls[0]["messages"][1]["content"]
+        )
         self.assertIn("Extraction path: single_call", "\n".join(logs.output))
 
     def test_transcript_over_threshold_uses_chunked_flow(self) -> None:
@@ -219,7 +256,9 @@ class AnalysisFlowTests(unittest.TestCase):
 
         self.assertEqual(len(llm_client.calls), 4)
         self.assertEqual(result.chunks_processed, 3)
-        self.assertIn("[Note: This is chunk 1 of 3", llm_client.calls[0]["messages"][1]["content"])
+        self.assertIn(
+            "[Note: This is chunk 1 of 3", llm_client.calls[0]["messages"][1]["content"]
+        )
         self.assertIn("Extraction path: chunked", "\n".join(logs.output))
 
     def test_single_call_timeout_falls_back_to_chunked(self) -> None:
@@ -304,7 +343,10 @@ class AnalysisFlowTests(unittest.TestCase):
         self.assertEqual(len(setups), 1)
         self.assertEqual(setups[0].status, SetupStatus.SKIPPED)
         self.assertFalse(setups[0].is_actionable())
-        self.assertIn("stop_loss_not_above_entry", [issue.code for issue in setups[0].quality_issues])
+        self.assertIn(
+            "stop_loss_not_above_entry",
+            [issue.code for issue in setups[0].quality_issues],
+        )
         self.assertEqual(metrics.skipped_setup_count, 1)
         self.assertEqual(metrics.validation_issue_count, 1)
 
@@ -324,7 +366,9 @@ class AnalysisFlowTests(unittest.TestCase):
 
         self.assertEqual(len(setups), 1)
         self.assertEqual(setups[0].status, SetupStatus.SKIPPED)
-        self.assertIn("unknown_asset", [issue.code for issue in setups[0].quality_issues])
+        self.assertIn(
+            "unknown_asset", [issue.code for issue in setups[0].quality_issues]
+        )
         self.assertEqual(metrics.actionable_setup_count, 0)
 
     def test_out_of_scope_asset_is_skipped(self) -> None:
@@ -348,7 +392,9 @@ class AnalysisFlowTests(unittest.TestCase):
 
         self.assertEqual(len(setups), 1)
         self.assertEqual(setups[0].status, SetupStatus.SKIPPED)
-        self.assertIn("out_of_scope_asset", [issue.code for issue in setups[0].quality_issues])
+        self.assertIn(
+            "out_of_scope_asset", [issue.code for issue in setups[0].quality_issues]
+        )
         self.assertEqual(metrics.actionable_setup_count, 0)
 
     def test_bitcoin_alias_normalizes_to_btc(self) -> None:
@@ -389,7 +435,10 @@ class AnalysisFlowTests(unittest.TestCase):
 
         self.assertEqual(len(setups), 1)
         self.assertEqual(metrics.deduplicated_setup_count, 1)
-        self.assertIn("duplicate_mentions_collapsed", [issue.code for issue in setups[0].quality_issues])
+        self.assertIn(
+            "duplicate_mentions_collapsed",
+            [issue.code for issue in setups[0].quality_issues],
+        )
         self.assertTrue(setups[0].quality_gate_passed)
 
     def test_collapsed_zone_is_normalized_to_point_entry(self) -> None:
@@ -414,7 +463,6 @@ class AnalysisFlowTests(unittest.TestCase):
         self.assertIsNone(setups[0].entry.zone_low)
         self.assertIsNone(setups[0].entry.zone_high)
         self.assertEqual(metrics.actionable_setup_count, 1)
-
 
     def test_k_shorthand_prices_are_normalized_and_entry_zone_sorted(self) -> None:
         """Test that 'k' shorthand prices are normalized and entry zone is sorted."""
@@ -474,7 +522,9 @@ class AnalysisFlowTests(unittest.TestCase):
         raw_setup["trigger_conditions"] = []
         raw_setup["invalidation_conditions"] = ["Lose the current support zone"]
         raw_setup["stop_loss"]["price"] = 68000
-        raw_setup["raw_quote"] = "If support is lost, I would target a deeper support zone."
+        raw_setup["raw_quote"] = (
+            "If support is lost, I would target a deeper support zone."
+        )
 
         setups, metrics = parse_llm_response(
             make_response([raw_setup]),
@@ -488,7 +538,10 @@ class AnalysisFlowTests(unittest.TestCase):
 
         self.assertEqual(len(setups), 1)
         self.assertEqual(setups[0].status, SetupStatus.SKIPPED)
-        self.assertIn("missing_trigger_condition", [issue.code for issue in setups[0].quality_issues])
+        self.assertIn(
+            "missing_trigger_condition",
+            [issue.code for issue in setups[0].quality_issues],
+        )
         self.assertEqual(metrics.actionable_setup_count, 0)
 
     def test_review_skips_btc_setup_without_explicit_asset_context(self) -> None:
@@ -499,7 +552,10 @@ class AnalysisFlowTests(unittest.TestCase):
         raw_setup["entry"]["price"] = None
         raw_setup["entry"]["zone_low"] = None
         raw_setup["entry"]["zone_high"] = None
-        raw_setup["trigger_conditions"] = ["Break above the opening range high", "Stay above VWAP"]
+        raw_setup["trigger_conditions"] = [
+            "Break above the opening range high",
+            "Stay above VWAP",
+        ]
         raw_setup["invalidation_conditions"] = ["Lose the opening range low"]
         raw_setup["raw_quote"] = "Go long above the opening range high if VWAP aligns."
         raw_setup["analyst_notes"] = "Tutorial example setup."
@@ -519,7 +575,9 @@ class AnalysisFlowTests(unittest.TestCase):
 
         self.assertEqual(len(setups), 1)
         self.assertEqual(setups[0].status, SetupStatus.SKIPPED)
-        self.assertIn("missing_asset_context", [issue.code for issue in setups[0].quality_issues])
+        self.assertIn(
+            "missing_asset_context", [issue.code for issue in setups[0].quality_issues]
+        )
         self.assertEqual(metrics.judge_called_count, 0)
         self.assertEqual(metrics.actionable_setup_count, 0)
 
@@ -537,7 +595,9 @@ class AnalysisFlowTests(unittest.TestCase):
             "I added another short at the 75,000 call strike, and if Bitcoin pops above 75,000 "
             "I will cover with stock or coins."
         )
-        raw_setup["analyst_notes"] = "Options position management around the call strike."
+        raw_setup["analyst_notes"] = (
+            "Options position management around the call strike."
+        )
 
         setups, metrics = parse_llm_response(
             make_response([raw_setup]),
@@ -551,7 +611,10 @@ class AnalysisFlowTests(unittest.TestCase):
 
         self.assertEqual(len(setups), 1)
         self.assertNotEqual(setups[0].status, SetupStatus.SKIPPED)
-        self.assertNotIn("stop_loss_not_above_entry", [issue.code for issue in setups[0].quality_issues])
+        self.assertNotIn(
+            "stop_loss_not_above_entry",
+            [issue.code for issue in setups[0].quality_issues],
+        )
         self.assertEqual(metrics.actionable_setup_count, 1)
 
     def test_review_accept_marks_quality_gate_passed(self) -> None:
@@ -584,8 +647,16 @@ class AnalysisFlowTests(unittest.TestCase):
         revised_setup = make_setup("BTC")
         revised_setup["targets"] = [{"price": 108000, "label": "TP1"}]
         llm_bundle = make_llm_bundle(
-            judge_responses=[make_judge_response("revise", overall_score=0.8, issue_codes=["needs_trim"])],
-            refiner_responses=[make_refiner_response(revised_setup, summary="Trimmed unsupported target.")],
+            judge_responses=[
+                make_judge_response(
+                    "revise", overall_score=0.8, issue_codes=["needs_trim"]
+                )
+            ],
+            refiner_responses=[
+                make_refiner_response(
+                    revised_setup, summary="Trimmed unsupported target."
+                )
+            ],
             arbiter_responses=[make_arbiter_response("accept", overall_score=0.91)],
         )
 
@@ -643,8 +714,18 @@ class AnalysisFlowTests(unittest.TestCase):
             ],
             arbiter_responses=[
                 make_reconciler_response(
-                    {"setup_id": first_setup_id, "action": "keep", "reason": "Primary mention", "duplicate_group": "dup-1"},
-                    {"setup_id": second_setup_id, "action": "drop", "reason": "Duplicate mention", "duplicate_group": "dup-1"},
+                    {
+                        "setup_id": first_setup_id,
+                        "action": "keep",
+                        "reason": "Primary mention",
+                        "duplicate_group": "dup-1",
+                    },
+                    {
+                        "setup_id": second_setup_id,
+                        "action": "drop",
+                        "reason": "Duplicate mention",
+                        "duplicate_group": "dup-1",
+                    },
                 )
             ],
         )

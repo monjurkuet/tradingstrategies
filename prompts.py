@@ -163,7 +163,10 @@ def build_merge_prompt(chunk_results: list[dict]) -> list[dict]:
     combined = json.dumps({"chunk_results": chunk_results}, indent=2)
     return [
         {"role": "system", "content": MERGE_PROMPT_SYSTEM},
-        {"role": "user", "content": f"Merge these chunk results into one clean setups list:\n\n{combined}\n\nReturn JSON: {{\"setups\": [...], \"extraction_notes\": \"...\"}}"},
+        {
+            "role": "user",
+            "content": f'Merge these chunk results into one clean setups list:\n\n{combined}\n\nReturn JSON: {{"setups": [...], "extraction_notes": "..."}}',
+        },
     ]
 
 
@@ -264,7 +267,9 @@ def build_judge_prompt(evidence_packet: dict, setup_payload: dict) -> list[dict]
     ]
 
 
-def build_refiner_prompt(evidence_packet: dict, setup_payload: dict, critique_payload: dict) -> list[dict]:
+def build_refiner_prompt(
+    evidence_packet: dict, setup_payload: dict, critique_payload: dict
+) -> list[dict]:
     """Build the prompt for the setup refiner."""
     return [
         {
@@ -327,7 +332,9 @@ def build_arbiter_prompt(
     ]
 
 
-def build_video_reconciler_prompt(video_context: dict, setup_payloads: list[dict]) -> list[dict]:
+def build_video_reconciler_prompt(
+    video_context: dict, setup_payloads: list[dict]
+) -> list[dict]:
     """Build the prompt for the video-level reconciler."""
     return [
         {

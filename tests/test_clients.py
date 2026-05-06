@@ -18,7 +18,9 @@ class ClientTests(unittest.TestCase):
             mock_client.get.return_value = mock_response
             mock_get_client.return_value = mock_client
 
-            api = YouTubeAPIClient("https://youtube.example/api/v1", api_key="yt-secret")
+            api = YouTubeAPIClient(
+                "https://youtube.example/api/v1", api_key="yt-secret"
+            )
             api.get_channel_videos("channel-123", limit=5)
 
             self.assertEqual(api.base_url, "https://youtube.example")
@@ -35,12 +37,16 @@ class ClientTests(unittest.TestCase):
             mock_client.post.return_value = mock_response
             mock_get_client.return_value = mock_client
 
-            api = YouTubeAPIClient("https://youtube.example/api/v1", api_key="yt-secret")
+            api = YouTubeAPIClient(
+                "https://youtube.example/api/v1", api_key="yt-secret"
+            )
             api.trigger_transcription("https://youtube.com/watch?v=abc123")
 
             _, kwargs = mock_client.post.call_args
             self.assertEqual(kwargs["headers"]["X-API-Key"], "yt-secret")
-            self.assertEqual(kwargs["json"], {"source": "https://youtube.com/watch?v=abc123"})
+            self.assertEqual(
+                kwargs["json"], {"source": "https://youtube.com/watch?v=abc123"}
+            )
 
     def test_sync_channel_uses_recent_mode_and_api_key(self) -> None:
         with patch.object(YouTubeAPIClient, "_get_client") as mock_get_client:
@@ -51,7 +57,9 @@ class ClientTests(unittest.TestCase):
             mock_client.post.return_value = mock_response
             mock_get_client.return_value = mock_client
 
-            api = YouTubeAPIClient("https://youtube.example/api/v1", api_key="yt-secret")
+            api = YouTubeAPIClient(
+                "https://youtube.example/api/v1", api_key="yt-secret"
+            )
             api.sync_channel("channel-123", mode="recent")
 
             args, kwargs = mock_client.post.call_args
@@ -71,8 +79,16 @@ class ClientTests(unittest.TestCase):
         poll_job_until_done: Mock,
     ) -> None:
         get_channel_videos.return_value = [
-            {"video_id": "latest", "title": "Latest", "video_url": "https://youtube.com/watch?v=latest"},
-            {"video_id": "older", "title": "Older", "video_url": "https://youtube.com/watch?v=older"},
+            {
+                "video_id": "latest",
+                "title": "Latest",
+                "video_url": "https://youtube.com/watch?v=latest",
+            },
+            {
+                "video_id": "older",
+                "title": "Older",
+                "video_url": "https://youtube.com/watch?v=older",
+            },
         ]
         get_transcript.side_effect = [None, {"transcript": "x" * 120}]
 
@@ -99,11 +115,15 @@ class ClientTests(unittest.TestCase):
             mock_client = MagicMock()
             mock_response = Mock()
             mock_response.raise_for_status.return_value = None
-            mock_response.json.return_value = {"choices": [{"message": {"content": '{"setups": []}'}}]}
+            mock_response.json.return_value = {
+                "choices": [{"message": {"content": '{"setups": []}'}}]
+            }
             mock_client.post.return_value = mock_response
             mock_get_client.return_value = mock_client
 
-            llm = LLMClient("https://api.openai.com/v1", "gpt-test", api_key="llm-secret")
+            llm = LLMClient(
+                "https://api.openai.com/v1", "gpt-test", api_key="llm-secret"
+            )
             llm.chat([{"role": "user", "content": "hello"}])
 
             self.assertEqual(llm.base_url, "https://api.openai.com")
@@ -115,7 +135,9 @@ class ClientTests(unittest.TestCase):
             mock_client = MagicMock()
             mock_response = Mock()
             mock_response.raise_for_status.return_value = None
-            mock_response.json.return_value = {"choices": [{"message": {"content": '{"setups": []}'}}]}
+            mock_response.json.return_value = {
+                "choices": [{"message": {"content": '{"setups": []}'}}]
+            }
             mock_client.post.return_value = mock_response
             mock_get_client.return_value = mock_client
 
@@ -131,11 +153,21 @@ class ClientTests(unittest.TestCase):
             mock_client = MagicMock()
             mock_response = Mock()
             mock_response.raise_for_status.return_value = None
-            mock_response.json.return_value = {"choices": [{"message": {"content": '{"setups": []}'}}]}
-            mock_client.post.side_effect = [httpx.ReadTimeout("timed out"), mock_response]
+            mock_response.json.return_value = {
+                "choices": [{"message": {"content": '{"setups": []}'}}]
+            }
+            mock_client.post.side_effect = [
+                httpx.ReadTimeout("timed out"),
+                mock_response,
+            ]
             mock_get_client.return_value = mock_client
 
-            llm = LLMClient("https://llm.example/v1", "gpt-test", max_retries=1, retry_backoff_seconds=0)
+            llm = LLMClient(
+                "https://llm.example/v1",
+                "gpt-test",
+                max_retries=1,
+                retry_backoff_seconds=0,
+            )
             result = llm.chat([{"role": "user", "content": "hello"}])
 
             self.assertEqual(result, '{"setups": []}')

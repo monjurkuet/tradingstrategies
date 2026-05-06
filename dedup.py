@@ -11,14 +11,20 @@ import re
 from schema import QualityIssue, SetupStatus, Timeframe, TradeSetup
 
 
-def consolidate_setups(setups: list[TradeSetup], config: dict) -> tuple[list[TradeSetup], int]:
+def consolidate_setups(
+    setups: list[TradeSetup], config: dict
+) -> tuple[list[TradeSetup], int]:
     """Collapse repeated mentions of the same setup within a single video.
 
     Skipped setups are preserved for transparency and are not candidates
     for deduplication.
     """
-    dedup_tolerance_pct = float(config.get("quality", {}).get("dedup_entry_tolerance_pct", 0.01))
-    dedup_token_overlap = float(config.get("quality", {}).get("dedup_condition_token_overlap", 0.6))
+    dedup_tolerance_pct = float(
+        config.get("quality", {}).get("dedup_entry_tolerance_pct", 0.01)
+    )
+    dedup_token_overlap = float(
+        config.get("quality", {}).get("dedup_condition_token_overlap", 0.6)
+    )
 
     survivors: list[TradeSetup] = []
     deduplicated_count = 0
@@ -30,9 +36,12 @@ def consolidate_setups(setups: list[TradeSetup], config: dict) -> tuple[list[Tra
 
         duplicate_index = next(
             (
-                index for index, existing in enumerate(survivors)
-                if existing.status != SetupStatus.SKIPPED and
-                _looks_duplicate(existing, candidate, dedup_tolerance_pct, dedup_token_overlap)
+                index
+                for index, existing in enumerate(survivors)
+                if existing.status != SetupStatus.SKIPPED
+                and _looks_duplicate(
+                    existing, candidate, dedup_tolerance_pct, dedup_token_overlap
+                )
             ),
             None,
         )
@@ -41,7 +50,9 @@ def consolidate_setups(setups: list[TradeSetup], config: dict) -> tuple[list[Tra
             survivors.append(candidate)
             continue
 
-        primary, secondary = _select_primary_setup(survivors[duplicate_index], candidate)
+        primary, secondary = _select_primary_setup(
+            survivors[duplicate_index], candidate
+        )
         _merge_duplicate(primary, secondary)
         survivors[duplicate_index] = primary
         deduplicated_count += 1
@@ -59,9 +70,9 @@ def _looks_duplicate(
         return False
 
     if (
-        first.timeframe not in {Timeframe.UNKNOWN} and
-        second.timeframe not in {Timeframe.UNKNOWN} and
-        first.timeframe != second.timeframe
+        first.timeframe not in {Timeframe.UNKNOWN}
+        and second.timeframe not in {Timeframe.UNKNOWN}
+        and first.timeframe != second.timeframe
     ):
         return False
 
@@ -79,8 +90,10 @@ def _entry_matches(first: TradeSetup, second: TradeSetup, tolerance_pct: float) 
         return _close_enough(first.entry.price, second.entry.price, tolerance_pct)
 
     if (
-        first.entry.zone_low is not None and first.entry.zone_high is not None and
-        second.entry.zone_low is not None and second.entry.zone_high is not None
+        first.entry.zone_low is not None
+        and first.entry.zone_high is not None
+        and second.entry.zone_low is not None
+        and second.entry.zone_high is not None
     ):
         return _zones_overlap(first, second, tolerance_pct)
 
@@ -120,9 +133,15 @@ def _point_within_zone(point: float, setup: TradeSetup, tolerance_pct: float) ->
     return (zone_low - tolerance) <= point <= (zone_high + tolerance)
 
 
-def _conditions_match(first: TradeSetup, second: TradeSetup, overlap_threshold: float) -> bool:
-    first_conditions = " ".join(first.trigger_conditions + first.invalidation_conditions)
-    second_conditions = " ".join(second.trigger_conditions + second.invalidation_conditions)
+def _conditions_match(
+    first: TradeSetup, second: TradeSetup, overlap_threshold: float
+) -> bool:
+    first_conditions = " ".join(
+        first.trigger_conditions + first.invalidation_conditions
+    )
+    second_conditions = " ".join(
+        second.trigger_conditions + second.invalidation_conditions
+    )
 
     if not first_conditions or not second_conditions:
         return False
@@ -137,13 +156,19 @@ def _conditions_match(first: TradeSetup, second: TradeSetup, overlap_threshold: 
     if not first_tokens or not second_tokens:
         return False
 
-    overlap = len(first_tokens & second_tokens) / min(len(first_tokens), len(second_tokens))
+    overlap = len(first_tokens & second_tokens) / min(
+        len(first_tokens), len(second_tokens)
+    )
     return overlap >= overlap_threshold
 
 
-def _targets_and_stop_match(first: TradeSetup, second: TradeSetup, tolerance_pct: float) -> bool:
+def _targets_and_stop_match(
+    first: TradeSetup, second: TradeSetup, tolerance_pct: float
+) -> bool:
     if first.stop_loss.price is not None and second.stop_loss.price is not None:
-        if not _close_enough(first.stop_loss.price, second.stop_loss.price, tolerance_pct):
+        if not _close_enough(
+            first.stop_loss.price, second.stop_loss.price, tolerance_pct
+        ):
             return False
 
     if first.targets and second.targets:
@@ -166,23 +191,41 @@ def _normalize_text(value: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", value.lower())).strip()
 
 
-def _select_primary_setup(first: TradeSetup, second: TradeSetup) -> tuple[TradeSetup, TradeSetup]:
-    first_score = (first.confidence, len(first.trigger_conditions) + len(first.invalidation_conditions), len(first.targets))
-    second_score = (second.confidence, len(second.trigger_conditions) + len(second.invalidation_conditions), len(second.targets))
+def _select_primary_setup(
+    first: TradeSetup, second: TradeSetup
+) -> tuple[TradeSetup, TradeSetup]:
+    first_score = (
+        first.confidence,
+        len(first.trigger_conditions) + len(first.invalidation_conditions),
+        len(first.targets),
+    )
+    second_score = (
+        second.confidence,
+        len(second.trigger_conditions) + len(second.invalidation_conditions),
+        len(second.targets),
+    )
     if second_score > first_score:
         return second, first
     return first, second
 
 
 def _merge_duplicate(primary: TradeSetup, secondary: TradeSetup) -> None:
-    primary.quality_issues.append(QualityIssue(
-        code="duplicate_mentions_collapsed",
-        message="Repeated mention of the same setup was consolidated before storage.",
-    ))
+    primary.quality_issues.append(
+        QualityIssue(
+            code="duplicate_mentions_collapsed",
+            message="Repeated mention of the same setup was consolidated before storage.",
+        )
+    )
 
-    primary.trigger_conditions = _merge_unique_strings(primary.trigger_conditions, secondary.trigger_conditions)
-    primary.validation_conditions = _merge_unique_strings(primary.validation_conditions, secondary.validation_conditions)
-    primary.invalidation_conditions = _merge_unique_strings(primary.invalidation_conditions, secondary.invalidation_conditions)
+    primary.trigger_conditions = _merge_unique_strings(
+        primary.trigger_conditions, secondary.trigger_conditions
+    )
+    primary.validation_conditions = _merge_unique_strings(
+        primary.validation_conditions, secondary.validation_conditions
+    )
+    primary.invalidation_conditions = _merge_unique_strings(
+        primary.invalidation_conditions, secondary.invalidation_conditions
+    )
 
     if primary.entry.price is None and secondary.entry.price is not None:
         primary.entry.price = secondary.entry.price
@@ -195,7 +238,10 @@ def _merge_duplicate(primary: TradeSetup, secondary: TradeSetup) -> None:
 
     existing_target_prices = [target.price for target in primary.targets]
     for target in secondary.targets:
-        if not any(_close_enough(target.price, existing_price, 0.0) for existing_price in existing_target_prices):
+        if not any(
+            _close_enough(target.price, existing_price, 0.0)
+            for existing_price in existing_target_prices
+        ):
             primary.targets.append(target)
             existing_target_prices.append(target.price)
 

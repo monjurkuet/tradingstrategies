@@ -27,7 +27,9 @@ class FakeCursor:
 
     def sort(self, field: str, direction: int) -> "FakeCursor":
         reverse = direction < 0
-        self._documents.sort(key=lambda document: _sort_key(_get_value(document, field)), reverse=reverse)
+        self._documents.sort(
+            key=lambda document: _sort_key(_get_value(document, field)), reverse=reverse
+        )
         return self
 
     def skip(self, count: int) -> "FakeCursor":
@@ -63,11 +65,15 @@ class FakeCollection:
         inserted_id = stored.get("_id", stored.get("setup_id", len(self._documents)))
         return FakeInsertOneResult(inserted_id=inserted_id)
 
-    def update_one(self, query: dict[str, Any], update: dict[str, Any], upsert: bool = False) -> FakeUpdateResult:
+    def update_one(
+        self, query: dict[str, Any], update: dict[str, Any], upsert: bool = False
+    ) -> FakeUpdateResult:
         for document in self._documents:
             if _matches_query(document, query):
                 _apply_update(document, update, is_upsert=False)
-                return FakeUpdateResult(modified_count=1, matched_count=1, upserted_count=0)
+                return FakeUpdateResult(
+                    modified_count=1, matched_count=1, upserted_count=0
+                )
 
         # No matching document found
         if upsert:
@@ -77,26 +83,41 @@ class FakeCollection:
             if "_id" not in new_doc:
                 new_doc["_id"] = new_doc.get("setup_id", len(self._documents))
             self._documents.append(new_doc)
-            return FakeUpdateResult(modified_count=0, matched_count=0, upserted_count=1, upserted_id=new_doc["_id"])
+            return FakeUpdateResult(
+                modified_count=0,
+                matched_count=0,
+                upserted_count=1,
+                upserted_id=new_doc["_id"],
+            )
 
         return FakeUpdateResult(modified_count=0, matched_count=0, upserted_count=0)
 
-    def update_many(self, query: dict[str, Any], update: dict[str, Any]) -> FakeUpdateResult:
+    def update_many(
+        self, query: dict[str, Any], update: dict[str, Any]
+    ) -> FakeUpdateResult:
         modified_count = 0
         for document in self._documents:
             if _matches_query(document, query):
                 _apply_update(document, update, is_upsert=False)
                 modified_count += 1
-        return FakeUpdateResult(modified_count=modified_count, matched_count=modified_count, upserted_count=0)
+        return FakeUpdateResult(
+            modified_count=modified_count,
+            matched_count=modified_count,
+            upserted_count=0,
+        )
 
     def find(self, query: dict[str, Any]) -> FakeCursor:
-        return FakeCursor(document for document in self._documents if _matches_query(document, query))
+        return FakeCursor(
+            document for document in self._documents if _matches_query(document, query)
+        )
 
     def count_documents(self, query: dict[str, Any]) -> int:
         return sum(1 for document in self._documents if _matches_query(document, query))
 
     def aggregate(self, pipeline: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        documents: list[dict[str, Any]] = [deepcopy(document) for document in self._documents]
+        documents: list[dict[str, Any]] = [
+            deepcopy(document) for document in self._documents
+        ]
 
         for stage in pipeline:
             if "$group" in stage:
@@ -104,7 +125,10 @@ class FakeCollection:
                 continue
             if "$sort" in stage:
                 field, direction = next(iter(stage["$sort"].items()))
-                documents.sort(key=lambda document: _sort_key(document.get(field)), reverse=direction < 0)
+                documents.sort(
+                    key=lambda document: _sort_key(document.get(field)),
+                    reverse=direction < 0,
+                )
                 continue
             if "$limit" in stage:
                 documents = documents[: stage["$limit"]]
@@ -114,7 +138,9 @@ class FakeCollection:
         return documents
 
 
-def _group_documents(documents: list[dict[str, Any]], group_stage: dict[str, Any]) -> list[dict[str, Any]]:
+def _group_documents(
+    documents: list[dict[str, Any]], group_stage: dict[str, Any]
+) -> list[dict[str, Any]]:
     group_id = group_stage.get("_id")
     if not isinstance(group_id, str) or not group_id.startswith("$"):
         raise NotImplementedError(f"Unsupported group key: {group_id}")
@@ -137,7 +163,9 @@ def _matches_query(document: dict[str, Any], query: dict[str, Any]) -> bool:
     for field, expected in query.items():
         actual = _get_value(document, field)
 
-        if isinstance(expected, dict) and all(str(key).startswith("$") for key in expected):
+        if isinstance(expected, dict) and all(
+            str(key).startswith("$") for key in expected
+        ):
             if not _matches_operator_query(actual, expected):
                 return False
             continue
@@ -167,7 +195,9 @@ def _matches_operator_query(actual: Any, operators: dict[str, Any]) -> bool:
     return True
 
 
-def _apply_update(document: dict[str, Any], update: dict[str, Any], is_upsert: bool = False) -> None:
+def _apply_update(
+    document: dict[str, Any], update: dict[str, Any], is_upsert: bool = False
+) -> None:
     for operator, fields in update.items():
         if operator == "$set":
             for field, value in fields.items():

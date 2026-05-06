@@ -35,12 +35,22 @@ class SetupStateTests(unittest.TestCase):
         self.assertEqual(entry.old_status, SetupStatus.PENDING_REVIEW)
         self.assertEqual(entry.new_status, SetupStatus.PENDING)
 
-    def test_allowed_status_transitions_cover_full_enum_and_terminal_states(self) -> None:
+    def test_allowed_status_transitions_cover_full_enum_and_terminal_states(
+        self,
+    ) -> None:
         self.assertEqual(set(ALLOWED_STATUS_TRANSITIONS), set(SetupStatus))
-        self.assertIn(SetupStatus.PENDING, ALLOWED_STATUS_TRANSITIONS[SetupStatus.PENDING_REVIEW])
-        self.assertIn(SetupStatus.TRIGGERED, ALLOWED_STATUS_TRANSITIONS[SetupStatus.PENDING])
-        self.assertIn(SetupStatus.ACTIVE, ALLOWED_STATUS_TRANSITIONS[SetupStatus.TRIGGERED])
-        self.assertIn(SetupStatus.HIT_TP, ALLOWED_STATUS_TRANSITIONS[SetupStatus.ACTIVE])
+        self.assertIn(
+            SetupStatus.PENDING, ALLOWED_STATUS_TRANSITIONS[SetupStatus.PENDING_REVIEW]
+        )
+        self.assertIn(
+            SetupStatus.TRIGGERED, ALLOWED_STATUS_TRANSITIONS[SetupStatus.PENDING]
+        )
+        self.assertIn(
+            SetupStatus.ACTIVE, ALLOWED_STATUS_TRANSITIONS[SetupStatus.TRIGGERED]
+        )
+        self.assertIn(
+            SetupStatus.HIT_TP, ALLOWED_STATUS_TRANSITIONS[SetupStatus.ACTIVE]
+        )
         self.assertEqual(ALLOWED_STATUS_TRANSITIONS[SetupStatus.HIT_TP], frozenset())
         self.assertEqual(ALLOWED_STATUS_TRANSITIONS[SetupStatus.SKIPPED], frozenset())
 
@@ -62,7 +72,9 @@ class SetupStateTests(unittest.TestCase):
         self.assertFalse(is_engine_owned_status("pending"))
         self.assertFalse(is_engine_owned_status("not-a-status"))
 
-    def test_can_transition_accepts_valid_invalid_and_idempotent_status_changes(self) -> None:
+    def test_can_transition_accepts_valid_invalid_and_idempotent_status_changes(
+        self,
+    ) -> None:
         self.assertTrue(can_transition(SetupStatus.PENDING_REVIEW, SetupStatus.PENDING))
         self.assertTrue(can_transition("pending", "triggered"))
         self.assertTrue(can_transition(SetupStatus.ACTIVE, SetupStatus.ACTIVE))
@@ -120,7 +132,9 @@ class SetupStateTests(unittest.TestCase):
         self.assertEqual(entry["changed_by"], "engine-runner")
         self.assertEqual(entry["notes"], "trigger fired")
 
-    def test_build_status_history_entry_defaults_and_rejects_invalid_statuses(self) -> None:
+    def test_build_status_history_entry_defaults_and_rejects_invalid_statuses(
+        self,
+    ) -> None:
         entry = build_status_history_entry("pending_review", SetupStatus.PENDING)
 
         self.assertEqual(entry["old_status"], "pending_review")

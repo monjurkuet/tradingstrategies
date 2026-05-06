@@ -9,7 +9,17 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import run
-from schema import AssetInfo, Direction, PriceEntry, SetupStatus, SourceInfo, StopLoss, TakeProfit, Timeframe, TradeSetup
+from schema import (
+    AssetInfo,
+    Direction,
+    PriceEntry,
+    SetupStatus,
+    SourceInfo,
+    StopLoss,
+    TakeProfit,
+    Timeframe,
+    TradeSetup,
+)
 
 
 class RunCliTests(unittest.TestCase):
@@ -51,7 +61,8 @@ class RunCliTests(unittest.TestCase):
                 },
             },
             "fetch": {"videos_per_channel": 10},
-            "channels": channels or [
+            "channels": channels
+            or [
                 {"channel_id": "channel-1", "handle": "Demo", "title": "Demo Channel"},
             ],
             "output": {"export_path": "exports/trade-setups.json"},
@@ -70,6 +81,7 @@ class RunCliTests(unittest.TestCase):
                 "max_history_points": 100,
                 "stale_entry_distance_pct": 0.02,
             },
+            "sync": {"mode": "recent"},
         }
 
     def make_result(
@@ -108,7 +120,9 @@ class RunCliTests(unittest.TestCase):
         self.assertIn("Resolved configuration:", stdout.getvalue())
         self.assertIn("redacted-config", stdout.getvalue())
 
-    def test_main_parses_dry_run_channel_and_export_flags_into_pipeline_args(self) -> None:
+    def test_main_parses_dry_run_channel_and_export_flags_into_pipeline_args(
+        self,
+    ) -> None:
         config = self.make_config()
 
         with (
@@ -146,7 +160,10 @@ class RunCliTests(unittest.TestCase):
     def test_run_pipeline_dry_run_skips_storage_and_can_export(self) -> None:
         args = self.make_args(dry_run=True, export=True)
         config = self.make_config()
-        videos = [SimpleNamespace(video_id="video-1"), SimpleNamespace(video_id="video-2")]
+        videos = [
+            SimpleNamespace(video_id="video-1"),
+            SimpleNamespace(video_id="video-2"),
+        ]
         results = [
             self.make_result(video_id="video-1", setup_count=2, actionable=1),
             self.make_result(video_id="video-2", setup_count=1, actionable=0),
@@ -159,7 +176,9 @@ class RunCliTests(unittest.TestCase):
             patch("run._print_summary") as print_summary,
             patch("run.export_to_json") as export_to_json,
             patch("run.store_results") as store_results,
-            patch("run.skip_out_of_scope_pending_setups") as skip_out_of_scope_pending_setups,
+            patch(
+                "run.skip_out_of_scope_pending_setups"
+            ) as skip_out_of_scope_pending_setups,
             patch("run.expire_old_setups") as expire_old_setups,
             patch("run.get_stats") as get_stats,
             redirect_stdout(stdout),
@@ -206,24 +225,40 @@ class RunCliTests(unittest.TestCase):
             quality_gate_passed=True,
             status=SetupStatus.PENDING,
         )
-        results = [SimpleNamespace(video_id="video-1", video_title="Demo Video", channel_title="Demo Channel", setups=[setup], metrics=SimpleNamespace(actionable_setup_count=1))]
+        results = [
+            SimpleNamespace(
+                video_id="video-1",
+                video_title="Demo Video",
+                channel_title="Demo Channel",
+                setups=[setup],
+                metrics=SimpleNamespace(actionable_setup_count=1),
+            )
+        ]
         videos = [SimpleNamespace(video_id="video-1")]
 
         with (
             patch("run.fetch_sync_videos", return_value=videos),
             patch("run.analyze_all_videos", return_value=results),
-            patch("run.apply_market_filter", return_value={
-                "market_filtered_total": 1,
-                "market_filtered_hit_tp": 1,
-                "market_filtered_invalidated": 0,
-                "market_filtered_expired": 0,
-                "market_filtered_entry_missed": 0,
-                "market_filter_failures": 0,
-            }) as apply_filter,
-            patch("run.store_results", return_value={"inserted": 1, "updated": 0, "errors": 0}) as store_results,
+            patch(
+                "run.apply_market_filter",
+                return_value={
+                    "market_filtered_total": 1,
+                    "market_filtered_hit_tp": 1,
+                    "market_filtered_invalidated": 0,
+                    "market_filtered_expired": 0,
+                    "market_filtered_entry_missed": 0,
+                    "market_filter_failures": 0,
+                },
+            ) as apply_filter,
+            patch(
+                "run.store_results",
+                return_value={"inserted": 1, "updated": 0, "errors": 0},
+            ) as store_results,
             patch("run.skip_out_of_scope_pending_setups", return_value=0),
             patch("run.expire_old_setups", return_value=0),
-            patch("run.get_stats", return_value={"total": 1, "by_status": {"hit_tp": 1}}),
+            patch(
+                "run.get_stats", return_value={"total": 1, "by_status": {"hit_tp": 1}}
+            ),
             patch("run._print_summary"),
             patch("run.export_to_json"),
             redirect_stdout(io.StringIO()),
@@ -234,9 +269,9 @@ class RunCliTests(unittest.TestCase):
         store_results.assert_called_once_with(results, config)
         self.assertEqual(setup.status, SetupStatus.PENDING)
 
-
-
-    def test_run_pipeline_fail_soft_when_post_storage_db_calls_fail_and_export_enabled(self) -> None:
+    def test_run_pipeline_fail_soft_when_post_storage_db_calls_fail_and_export_enabled(
+        self,
+    ) -> None:
         args = self.make_args(export=True)
         config = self.make_config()
         videos = [SimpleNamespace(video_id="video-1")]
@@ -246,10 +281,20 @@ class RunCliTests(unittest.TestCase):
         with (
             patch("run.fetch_sync_videos", return_value=videos) as fetch_sync_videos,
             patch("run.analyze_all_videos", return_value=results) as analyze_all_videos,
-            patch("run.store_results", return_value={"inserted": 1, "updated": 0, "errors": 0}) as store_results,
-            patch("run.skip_out_of_scope_pending_setups", side_effect=RuntimeError("scope unavailable")) as skip_out_of_scope_pending_setups,
-            patch("run.expire_old_setups", side_effect=RuntimeError("expiry unavailable")) as expire_old_setups,
-            patch("run.get_stats", side_effect=RuntimeError("stats unavailable")) as get_stats,
+            patch(
+                "run.store_results",
+                return_value={"inserted": 1, "updated": 0, "errors": 0},
+            ) as store_results,
+            patch(
+                "run.skip_out_of_scope_pending_setups",
+                side_effect=RuntimeError("scope unavailable"),
+            ) as skip_out_of_scope_pending_setups,
+            patch(
+                "run.expire_old_setups", side_effect=RuntimeError("expiry unavailable")
+            ) as expire_old_setups,
+            patch(
+                "run.get_stats", side_effect=RuntimeError("stats unavailable")
+            ) as get_stats,
             patch("run._print_summary") as print_summary,
             patch("run.export_to_json") as export_to_json,
             redirect_stdout(stdout),
@@ -272,15 +317,28 @@ class RunCliTests(unittest.TestCase):
         print_summary.assert_called_once_with(results, config)
         export_to_json.assert_called_once_with(results, config["output"]["export_path"])
         output = stdout.getvalue()
-        self.assertIn("WARNING: Phase 3.5 trade scope enforcement failed: scope unavailable", output)
-        self.assertIn("WARNING: Phase 4 stale-setup expiry failed: expiry unavailable", output)
-        self.assertIn("WARNING: Database stats retrieval failed: stats unavailable", output)
+        self.assertIn(
+            "WARNING: Phase 3.5 trade scope enforcement failed: scope unavailable",
+            output,
+        )
+        self.assertIn(
+            "WARNING: Phase 4 stale-setup expiry failed: expiry unavailable", output
+        )
+        self.assertIn(
+            "WARNING: Database stats retrieval failed: stats unavailable", output
+        )
 
-    def test_run_pipeline_channel_filters_to_requested_channel_and_runs_storage(self) -> None:
+    def test_run_pipeline_channel_filters_to_requested_channel_and_runs_storage(
+        self,
+    ) -> None:
         args = self.make_args(channel="eckrown", export=True)
         config = self.make_config(
             channels=[
-                {"channel_id": "channel-1", "handle": "ECKrown", "title": "Channel One"},
+                {
+                    "channel_id": "channel-1",
+                    "handle": "ECKrown",
+                    "title": "Channel One",
+                },
                 {"channel_id": "channel-2", "handle": "Other", "title": "Channel Two"},
             ]
         )
@@ -288,13 +346,23 @@ class RunCliTests(unittest.TestCase):
         results = [self.make_result(video_id="video-1", setup_count=1, actionable=1)]
 
         with (
-            patch("run.fetch_sync_videos_for_channel", return_value=videos) as fetch_sync_videos_for_channel,
+            patch(
+                "run.fetch_sync_videos_for_channel", return_value=videos
+            ) as fetch_sync_videos_for_channel,
             patch("run.fetch_sync_videos") as fetch_sync_videos,
             patch("run.analyze_all_videos", return_value=results) as analyze_all_videos,
-            patch("run.store_results", return_value={"inserted": 1, "updated": 2, "errors": 0}) as store_results,
-            patch("run.skip_out_of_scope_pending_setups", return_value=3) as skip_out_of_scope_pending_setups,
+            patch(
+                "run.store_results",
+                return_value={"inserted": 1, "updated": 2, "errors": 0},
+            ) as store_results,
+            patch(
+                "run.skip_out_of_scope_pending_setups", return_value=3
+            ) as skip_out_of_scope_pending_setups,
             patch("run.expire_old_setups", return_value=1) as expire_old_setups,
-            patch("run.get_stats", return_value={"total": 5, "by_status": {"pending": 3, "active": 2}}) as get_stats,
+            patch(
+                "run.get_stats",
+                return_value={"total": 5, "by_status": {"pending": 3, "active": 2}},
+            ) as get_stats,
             patch("run._print_summary") as print_summary,
             patch("run.export_to_json") as export_to_json,
             redirect_stdout(io.StringIO()),

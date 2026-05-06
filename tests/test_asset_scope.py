@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import unittest
 
-from asset_scope import build_extraction_scope_note, get_allowed_trade_tickers, normalize_ticker_symbol
+from asset_scope import (
+    build_extraction_scope_note,
+    get_allowed_trade_tickers,
+    normalize_ticker_symbol,
+)
 
 
 class AssetScopeTests(unittest.TestCase):
@@ -13,7 +17,9 @@ class AssetScopeTests(unittest.TestCase):
         config = {}
         self.assertEqual(normalize_ticker_symbol("BTCUSD", config=config), "BTC")
         self.assertEqual(normalize_ticker_symbol("xbt/usd", config=config), "BTC")
-        self.assertEqual(normalize_ticker_symbol("", full_name="Bitcoin", config=config), "BTC")
+        self.assertEqual(
+            normalize_ticker_symbol("", full_name="Bitcoin", config=config), "BTC"
+        )
 
     def test_scope_note_is_bitcoin_specific(self) -> None:
         note = build_extraction_scope_note({})

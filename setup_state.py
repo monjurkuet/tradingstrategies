@@ -10,6 +10,7 @@ from enum import Enum
 # Storage layer should always use native datetime objects (BSON).
 # Serialization to ISO strings happens only at API boundaries.
 
+
 def utc_now() -> datetime:
     """Return current UTC datetime for MongoDB storage."""
     return datetime.now(timezone.utc).replace(tzinfo=None)
@@ -145,7 +146,9 @@ def is_engine_owned_status(status: SetupStatus | str) -> bool:
         return False
 
 
-def can_transition(old_status: SetupStatus | str, new_status: SetupStatus | str) -> bool:
+def can_transition(
+    old_status: SetupStatus | str, new_status: SetupStatus | str
+) -> bool:
     try:
         current = _coerce_status(old_status)
         target = _coerce_status(new_status)
@@ -169,7 +172,9 @@ def transition_on_review_skip(status: SetupStatus | str) -> SetupStatus:
     """Normalize a non-actionable review outcome to the shared skipped state."""
     current = _coerce_status(status)
     if current not in REVIEW_SKIP_SOURCE_STATUSES:
-        raise ValueError(f"Cannot mark review outcome as skipped from status {current.value!r}")
+        raise ValueError(
+            f"Cannot mark review outcome as skipped from status {current.value!r}"
+        )
     return SetupStatus.SKIPPED
 
 

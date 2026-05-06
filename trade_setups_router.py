@@ -22,6 +22,7 @@ from setup_state import (
 
 router = APIRouter(prefix="/api/v1/trade-setups", tags=["Trade Setups"])
 
+
 def get_collection():
     config = load_config()
     client = MongoClient(config["storage"]["mongodb_url"])
@@ -37,6 +38,7 @@ def clean_doc(doc: dict) -> dict:
 
 # ── Request / Response models ──────────────────────────────────────────────────
 
+
 class StatusUpdate(BaseModel):
     status: str
     changed_by: str = "engine"
@@ -45,20 +47,27 @@ class StatusUpdate(BaseModel):
 
 # ── Endpoints ──────────────────────────────────────────────────────────────────
 
+
 @router.get("/")
 def list_setups(
-    status: Optional[str] = Query(None, description="Filter by status (e.g. pending, active)"),
-    ticker: Optional[str] = Query(None, description="Filter by asset ticker (e.g. BTC)"),
+    status: Optional[str] = Query(
+        None, description="Filter by status (e.g. pending, active)"
+    ),
+    ticker: Optional[str] = Query(
+        None, description="Filter by asset ticker (e.g. BTC)"
+    ),
     direction: Optional[str] = Query(None, description="long | short | watch"),
     channel: Optional[str] = Query(None, description="Filter by channel_id"),
-    quality_gate_passed: Optional[bool] = Query(None, description="Filter by review quality gate result"),
+    quality_gate_passed: Optional[bool] = Query(
+        None, description="Filter by review quality gate result"
+    ),
     min_confidence: int = Query(2, ge=1, le=5),
     limit: int = Query(50, le=200),
     skip: int = Query(0, ge=0),
 ):
     """
     List trade setups. Primary endpoint for the trading engine to fetch pending setups.
-    
+
     Example: GET /api/v1/trade-setups/?status=pending&min_confidence=3
     """
     collection = get_collection()
@@ -93,30 +102,43 @@ def list_setups(
         "setups": docs,
     }
 
+
 @router.get("/stats/summary")
 def get_stats():
     """Summary of all trade setups — useful for dashboards."""
     collection = get_collection()
 
-    by_status = list(collection.aggregate([
-        {"$group": {"_id": "$status", "count": {"$sum": 1}}}
-    ]))
-    by_judge_verdict = list(collection.aggregate([
-        {"$group": {"_id": "$judge_verdict", "count": {"$sum": 1}}}
-    ]))
-    by_ticker = list(collection.aggregate([
-        {"$group": {"_id": "$asset.ticker", "count": {"$sum": 1}}},
-        {"$sort": {"count": -1}},
-        {"$limit": 15},
-    ]))
-    by_channel = list(collection.aggregate([
-        {"$group": {"_id": "$source.channel_title", "count": {"$sum": 1}}},
-        {"$sort": {"count": -1}},
-    ]))
+    by_status = list(
+        collection.aggregate([{"$group": {"_id": "$status", "count": {"$sum": 1}}}])
+    )
+    by_judge_verdict = list(
+        collection.aggregate(
+            [{"$group": {"_id": "$judge_verdict", "count": {"$sum": 1}}}]
+        )
+    )
+    by_ticker = list(
+        collection.aggregate(
+            [
+                {"$group": {"_id": "$asset.ticker", "count": {"$sum": 1}}},
+                {"$sort": {"count": -1}},
+                {"$limit": 15},
+            ]
+        )
+    )
+    by_channel = list(
+        collection.aggregate(
+            [
+                {"$group": {"_id": "$source.channel_title", "count": {"$sum": 1}}},
+                {"$sort": {"count": -1}},
+            ]
+        )
+    )
 
     return {
         "total_setups": collection.count_documents({}),
-        "quality_gate_passed": collection.count_documents({"quality_gate_passed": True}),
+        "quality_gate_passed": collection.count_documents(
+            {"quality_gate_passed": True}
+        ),
         "by_status": {d["_id"]: d["count"] for d in by_status},
         "by_judge_verdict": {d["_id"]: d["count"] for d in by_judge_verdict},
         "top_tickers": [{"ticker": d["_id"], "count": d["count"]} for d in by_ticker],
@@ -144,23 +166,28 @@ def export_json(
 
     engine_setups = []
     for doc in cursor:
-        engine_setups.append({
-            "setup_id": doc.get("setup_id"),
-            "ticker": doc.get("asset", {}).get("ticker"),
-            "direction": doc.get("direction"),
-            "entry_price": doc.get("entry", {}).get("price"),
-            "entry_zone": [doc.get("entry", {}).get("zone_low"), doc.get("entry", {}).get("zone_high")],
-            "targets": doc.get("targets", []),
-            "stop_loss_price": doc.get("stop_loss", {}).get("price"),
-            "trigger_conditions": doc.get("trigger_conditions", []),
-            "validation_conditions": doc.get("validation_conditions", []),
-            "invalidation_conditions": doc.get("invalidation_conditions", []),
-            "confidence": doc.get("confidence"),
-            "status": doc.get("status"),
-            "expires_at": doc.get("expires_at"),
-            "source_video": doc.get("source", {}).get("video_url"),
-            "raw_quote": doc.get("raw_quote", ""),
-        })
+        engine_setups.append(
+            {
+                "setup_id": doc.get("setup_id"),
+                "ticker": doc.get("asset", {}).get("ticker"),
+                "direction": doc.get("direction"),
+                "entry_price": doc.get("entry", {}).get("price"),
+                "entry_zone": [
+                    doc.get("entry", {}).get("zone_low"),
+                    doc.get("entry", {}).get("zone_high"),
+                ],
+                "targets": doc.get("targets", []),
+                "stop_loss_price": doc.get("stop_loss", {}).get("price"),
+                "trigger_conditions": doc.get("trigger_conditions", []),
+                "validation_conditions": doc.get("validation_conditions", []),
+                "invalidation_conditions": doc.get("invalidation_conditions", []),
+                "confidence": doc.get("confidence"),
+                "status": doc.get("status"),
+                "expires_at": doc.get("expires_at"),
+                "source_video": doc.get("source", {}).get("video_url"),
+                "raw_quote": doc.get("raw_quote", ""),
+            }
+        )
 
     return {"count": len(engine_setups), "setups": engine_setups}
 
@@ -188,7 +215,10 @@ def update_status(setup_id: str, body: StatusUpdate):
         new_status = SetupStatus(body.status)
     except ValueError:
         valid_statuses = [s.value for s in SetupStatus]
-        raise HTTPException(status_code=400, detail=f"Invalid status: {body.status}. Valid: {valid_statuses}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status: {body.status}. Valid: {valid_statuses}",
+        )
 
     collection = get_collection()
     doc = collection.find_one({"setup_id": setup_id})
@@ -201,7 +231,7 @@ def update_status(setup_id: str, body: StatusUpdate):
     if not can_transition(old_status, new_status):
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid transition from {old_status} to {new_status.value}"
+            detail=f"Invalid transition from {old_status} to {new_status.value}",
         )
 
     now = utc_now()
@@ -218,7 +248,7 @@ def update_status(setup_id: str, body: StatusUpdate):
         {
             "$set": {"status": new_status.value, "updated_at": now},
             "$push": {"status_history": history_entry},
-        }
+        },
     )
 
     # API response serializes datetime to ISO string for JSON

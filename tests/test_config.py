@@ -69,7 +69,16 @@ class ConfigTests(unittest.TestCase):
             "OPENAI_API_KEY=file-openai-key\n"
         )
 
-        with patch.dict(os.environ, {"LLM_MODEL": "shell-model", "MONGODB_DATABASE": "shell_db"}, clear=False):
+        with patch.dict(
+            os.environ,
+            {
+                "LLM_MODEL": "shell-model",
+                "MONGODB_DATABASE": "shell_db",
+                "PATH": os.environ.get("PATH", ""),
+                "HOME": os.environ.get("HOME", ""),
+            },
+            clear=True,
+        ):
             config = load_config(tempdir / "pipeline.yaml")
 
         self.assertEqual(config["api"]["api_key"], "yt-file-key")
@@ -84,8 +93,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_openai_api_ley_fallback_logs_warning(self) -> None:
         tempdir = self._write_files(
-            "YT_PIPELINE_API=yt-file-key\n"
-            "OPENAI_API_LEY=legacy-openai-key\n"
+            "YT_PIPELINE_API=yt-file-key\nOPENAI_API_LEY=legacy-openai-key\n"
         )
 
         with self.assertLogs("config", level="WARNING") as logs:
@@ -96,8 +104,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_youtube_api_key_alias_takes_precedence(self) -> None:
         tempdir = self._write_files(
-            "YT_PIPELINE_API=legacy-key\n"
-            "YT_PIPELINE_API_KEY=preferred-key\n"
+            "YT_PIPELINE_API=legacy-key\nYT_PIPELINE_API_KEY=preferred-key\n"
         )
 
         config = load_config(tempdir / "pipeline.yaml")
@@ -106,8 +113,7 @@ class ConfigTests(unittest.TestCase):
 
     def test_role_specific_llm_env_overrides_take_precedence(self) -> None:
         tempdir = self._write_files(
-            "YT_PIPELINE_API=yt-file-key\n"
-            "OPENAI_API_KEY=shared-openai-key\n"
+            "YT_PIPELINE_API=yt-file-key\nOPENAI_API_KEY=shared-openai-key\n"
         )
 
         with patch.dict(
@@ -117,8 +123,10 @@ class ConfigTests(unittest.TestCase):
                 "LLM_JUDGE_MODEL": "judge-model",
                 "LLM_JUDGE_API_KEY": "judge-secret",
                 "LLM_REFINER_MODEL": "refiner-model",
+                "PATH": os.environ.get("PATH", ""),
+                "HOME": os.environ.get("HOME", ""),
             },
-            clear=False,
+            clear=True,
         ):
             config = load_config(tempdir / "pipeline.yaml")
 
@@ -140,7 +148,7 @@ class ConfigTests(unittest.TestCase):
         rendered = format_redacted_config(config)
 
         self.assertIn("<set>", rendered)
-        self.assertIn("\"extractor\"", rendered)
+        self.assertIn('"extractor"', rendered)
         self.assertNotIn("top-secret-youtube", rendered)
         self.assertNotIn("top-secret-openai", rendered)
         self.assertNotIn("mongodb+srv://user:password@example.mongodb.net/", rendered)

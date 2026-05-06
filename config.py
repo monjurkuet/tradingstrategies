@@ -25,7 +25,9 @@ class ConfigError(ValueError):
 
 
 def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
-    resolved_path = Path(config_path).expanduser().resolve() if config_path else DEFAULT_CONFIG_PATH
+    resolved_path = (
+        Path(config_path).expanduser().resolve() if config_path else DEFAULT_CONFIG_PATH
+    )
     if not resolved_path.exists():
         raise ConfigError(f"Config file not found: {resolved_path}")
 
@@ -33,7 +35,9 @@ def load_config(config_path: str | Path | None = None) -> dict[str, Any]:
         raw_config = yaml.safe_load(handle) or {}
 
     if not isinstance(raw_config, dict):
-        raise ConfigError(f"Config file must contain a top-level mapping: {resolved_path}")
+        raise ConfigError(
+            f"Config file must contain a top-level mapping: {resolved_path}"
+        )
 
     config = copy.deepcopy(raw_config)
     env = _load_env(resolved_path.parent)
@@ -48,7 +52,10 @@ def validate_config(config: dict[str, Any]) -> None:
 
     required_values = [
         ("api.youtube_base_url", _nested_get(config, "api", "youtube_base_url")),
-        ("YT_PIPELINE_API_KEY or YT_PIPELINE_API", _nested_get(config, "api", "api_key")),
+        (
+            "YT_PIPELINE_API_KEY or YT_PIPELINE_API",
+            _nested_get(config, "api", "api_key"),
+        ),
         ("llm.extractor.base_url", _nested_get(config, "llm", "extractor", "base_url")),
         ("llm.extractor.model", _nested_get(config, "llm", "extractor", "model")),
         ("storage.mongodb_url", _nested_get(config, "storage", "mongodb_url")),
@@ -69,7 +76,9 @@ def validate_config(config: dict[str, Any]) -> None:
 
 
 def get_redacted_config(config: dict[str, Any]) -> dict[str, Any]:
-    channels = config.get("channels") if isinstance(config.get("channels"), list) else []
+    channels = (
+        config.get("channels") if isinstance(config.get("channels"), list) else []
+    )
     llm = config.get("llm") if isinstance(config.get("llm"), dict) else {}
 
     def redacted_role(role_name: str) -> dict[str, Any]:
@@ -93,7 +102,9 @@ def get_redacted_config(config: dict[str, Any]) -> dict[str, Any]:
             "arbiter": redacted_role("arbiter"),
         },
         "storage": {
-            "mongodb_url": _secret_status(_nested_get(config, "storage", "mongodb_url")),
+            "mongodb_url": _secret_status(
+                _nested_get(config, "storage", "mongodb_url")
+            ),
             "database": _nested_get(config, "storage", "database"),
             "collection": _nested_get(config, "storage", "collection"),
             "setup_expiry_days": _nested_get(config, "storage", "setup_expiry_days"),
@@ -103,37 +114,67 @@ def get_redacted_config(config: dict[str, Any]) -> dict[str, Any]:
         },
         "channels": {
             "count": len(channels),
-            "handles": [channel.get("handle") or channel.get("title") for channel in channels if isinstance(channel, dict)],
+            "handles": [
+                channel.get("handle") or channel.get("title")
+                for channel in channels
+                if isinstance(channel, dict)
+            ],
         },
         "extraction": {
             "strategy": _nested_get(config, "extraction", "strategy"),
             "min_confidence": _nested_get(config, "extraction", "min_confidence"),
             "require_entry": _nested_get(config, "extraction", "require_entry"),
             "require_condition": _nested_get(config, "extraction", "require_condition"),
-            "max_setups_per_video": _nested_get(config, "extraction", "max_setups_per_video"),
+            "max_setups_per_video": _nested_get(
+                config, "extraction", "max_setups_per_video"
+            ),
         },
         "review": {
             "enabled": _nested_get(config, "review", "enabled"),
-            "evidence_window_chars": _nested_get(config, "review", "evidence_window_chars"),
-            "setup_accept_threshold": _nested_get(config, "review", "setup_accept_threshold"),
-            "setup_reject_threshold": _nested_get(config, "review", "setup_reject_threshold"),
+            "evidence_window_chars": _nested_get(
+                config, "review", "evidence_window_chars"
+            ),
+            "setup_accept_threshold": _nested_get(
+                config, "review", "setup_accept_threshold"
+            ),
+            "setup_reject_threshold": _nested_get(
+                config, "review", "setup_reject_threshold"
+            ),
         },
         "quality": {
-            "require_known_asset": _nested_get(config, "quality", "require_known_asset"),
+            "require_known_asset": _nested_get(
+                config, "quality", "require_known_asset"
+            ),
         },
         "market_filter": {
             "enabled": _nested_get(config, "market_filter", "enabled"),
             "base_url": _nested_get(config, "market_filter", "base_url"),
             "request_timeout": _nested_get(config, "market_filter", "request_timeout"),
             "fail_mode": _nested_get(config, "market_filter", "fail_mode"),
-            "default_history_timeframe": _nested_get(config, "market_filter", "default_history_timeframe"),
-            "max_history_points": _nested_get(config, "market_filter", "max_history_points"),
-            "entry_slippage_tolerance_pct": _nested_get(config, "market_filter", "entry_slippage_tolerance_pct"),
-            "stale_entry_distance_pct": _nested_get(config, "market_filter", "stale_entry_distance_pct"),
-            "use_explicit_expiry": _nested_get(config, "market_filter", "use_explicit_expiry"),
-            "expire_if_target_hit": _nested_get(config, "market_filter", "expire_if_target_hit"),
-            "expire_if_stop_hit": _nested_get(config, "market_filter", "expire_if_stop_hit"),
-            "allow_conditional_setups_after_entry_miss": _nested_get(config, "market_filter", "allow_conditional_setups_after_entry_miss"),
+            "default_history_timeframe": _nested_get(
+                config, "market_filter", "default_history_timeframe"
+            ),
+            "max_history_points": _nested_get(
+                config, "market_filter", "max_history_points"
+            ),
+            "entry_slippage_tolerance_pct": _nested_get(
+                config, "market_filter", "entry_slippage_tolerance_pct"
+            ),
+            "stale_entry_distance_pct": _nested_get(
+                config, "market_filter", "stale_entry_distance_pct"
+            ),
+            "use_explicit_expiry": _nested_get(
+                config, "market_filter", "use_explicit_expiry"
+            ),
+            "expire_if_target_hit": _nested_get(
+                config, "market_filter", "expire_if_target_hit"
+            ),
+            "expire_if_stop_hit": _nested_get(
+                config, "market_filter", "expire_if_stop_hit"
+            ),
+            "allow_conditional_setups_after_entry_miss": _nested_get(
+                config, "market_filter", "allow_conditional_setups_after_entry_miss"
+            ),
         },
         "focus": {
             "trade_tickers": _nested_get(config, "focus", "trade_tickers"),
@@ -159,7 +200,11 @@ def normalize_llm_base_url(base_url: str | None) -> str:
 
 def _load_env(base_dir: Path) -> dict[str, str]:
     dotenv_path = base_dir / ".env"
-    file_env = {key: value for key, value in dotenv_values(dotenv_path).items() if value is not None}
+    file_env = {
+        key: value
+        for key, value in dotenv_values(dotenv_path).items()
+        if value is not None
+    }
     return {**file_env, **os.environ}
 
 

@@ -37,8 +37,14 @@ FALLBACK_REASON_LLM_CALL_FAILED = "LLM call failed"
 COMMENTARY_PATTERNS = [
     (r"\bwould\s+I\s+buy\s+today\?\s*no\b", "commentary_buy_today_disclaimer"),
     (r"\bit['\s]?s\s+not\s+there\s+just\s+yet\b", "commentary_not_there_yet"),
-    (r"\bI\s+am\s+not\s+in\s+a?\s*(short|long)\s+from\s+this\s+zone\b", "commentary_existing_position"),
-    (r"\balready\s+(long|short)\s+from\s+the\s+(lows?|highs?)\b", "commentary_existing_position"),
+    (
+        r"\bI\s+am\s+not\s+in\s+a?\s*(short|long)\s+from\s+this\s+zone\b",
+        "commentary_existing_position",
+    ),
+    (
+        r"\balready\s+(long|short)\s+from\s+the\s+(lows?|highs?)\b",
+        "commentary_existing_position",
+    ),
     (r"\bI\s+follow(ed)?\s+my\s+plan\b", "commentary_past_tense_recap"),
     (r"\b(it\s+)?work(ed)?\s+perfectly\b", "commentary_victory_lap"),
     (r"\bwe\s+(took|closed|exited)\s+this\s+trade\b", "commentary_historical_trade"),
@@ -62,16 +68,23 @@ def _is_commentary_setup(setup: TradeSetup) -> bool:
             setup.raw_quote,
             setup.analyst_notes,
             " ".join(setup.trigger_conditions) if setup.trigger_conditions else None,
-            " ".join(setup.invalidation_conditions) if setup.invalidation_conditions else None,
-            " ".join(setup.validation_conditions) if setup.validation_conditions else None,
+            " ".join(setup.invalidation_conditions)
+            if setup.invalidation_conditions
+            else None,
+            " ".join(setup.validation_conditions)
+            if setup.validation_conditions
+            else None,
         ]
         if part
     ).lower()
 
     for pattern, code in COMMENTARY_PATTERNS:
         import re
+
         if re.search(pattern, haystack, re.IGNORECASE):
-            setup.quality_issues.append(QualityIssue(code=code, message=f"Commentary pattern detected: {code}"))
+            setup.quality_issues.append(
+                QualityIssue(code=code, message=f"Commentary pattern detected: {code}")
+            )
             setup.status = SetupStatus.SKIPPED
             return True
     return False
@@ -89,7 +102,9 @@ def _parse_extraction_payload(raw_response: str) -> tuple[list[dict], str]:
     return raw_setups, notes
 
 
-def chunk_transcript(text: str, chunk_size: int = 12000, overlap: int = 500) -> list[str]:
+def chunk_transcript(
+    text: str, chunk_size: int = 12000, overlap: int = 500
+) -> list[str]:
     """
     Split a long transcript into overlapping chunks.
     Tries to split at sentence boundaries (period + space).
@@ -111,7 +126,7 @@ def chunk_transcript(text: str, chunk_size: int = 12000, overlap: int = 500) -> 
         boundary = text.rfind(". ", start, end)
         if boundary > start + chunk_size // 2:
             end = boundary + 2  # Include the period and space
-        
+
         chunks.append(text[start:end])
         start = end - overlap  # Overlap to avoid missing setups at chunk boundaries
         start = max(start, 0)
@@ -141,7 +156,9 @@ def parse_llm_response(
     require_condition = config["extraction"].get("require_condition", True)
     max_setups = config["extraction"].get("max_setups_per_video", 20)
     pathological_max_setups = int(
-        config["extraction"].get("pathological_max_setups_per_video", max(max_setups * 5, 100))
+        config["extraction"].get(
+            "pathological_max_setups_per_video", max(max_setups * 5, 100)
+        )
     )
     allowed_trade_tickers = get_allowed_trade_tickers(config)
     metrics = ExtractionMetrics(
@@ -201,7 +218,9 @@ def parse_llm_response(
                 min_confidence=min_conf,
                 require_entry=require_entry,
                 require_condition=require_condition,
-                require_known_asset=config.get("quality", {}).get("require_known_asset", True),
+                require_known_asset=config.get("quality", {}).get(
+                    "require_known_asset", True
+                ),
                 allowed_tickers=allowed_trade_tickers,
             ):
                 was_skipped = True
@@ -233,14 +252,19 @@ def parse_llm_response(
     return setups, metrics
 
 
-def _finalize_metrics(setups: list[TradeSetup], metrics: ExtractionMetrics, config: dict) -> None:
+def _finalize_metrics(
+    setups: list[TradeSetup], metrics: ExtractionMetrics, config: dict
+) -> None:
     min_conf = config["extraction"].get("min_confidence", 2)
     require_entry = config["extraction"].get("require_entry", True)
     require_condition = config["extraction"].get("require_condition", True)
     metrics.final_setup_count = len(setups)
-    metrics.skipped_setup_count = sum(1 for setup in setups if setup.status == SetupStatus.SKIPPED)
+    metrics.skipped_setup_count = sum(
+        1 for setup in setups if setup.status == SetupStatus.SKIPPED
+    )
     metrics.actionable_setup_count = sum(
-        1 for setup in setups
+        1
+        for setup in setups
         if setup.is_actionable(
             min_confidence=min_conf,
             require_entry=require_entry,
@@ -283,9 +307,9 @@ def _single_call_capable(config: dict, video: VideoWithTranscript) -> bool:
     strategy = extraction_config.get("strategy", "chunked")
     single_call_max_chars = extraction_config.get("single_call_max_chars", 0)
     return (
-        strategy == "single_call_first" and
-        isinstance(single_call_max_chars, int) and
-        video.transcript_length <= single_call_max_chars
+        strategy == "single_call_first"
+        and isinstance(single_call_max_chars, int)
+        and video.transcript_length <= single_call_max_chars
     )
 
 
@@ -307,7 +331,9 @@ def _run_chunked_extraction(
 
     for i, chunk in enumerate(chunks, 1):
         logger.info(f"  LLM call {i}/{len(chunks)} ({len(chunk):,} chars)")
-        messages = build_extraction_prompt(chunk, video.title, i, len(chunks), config=config)
+        messages = build_extraction_prompt(
+            chunk, video.title, i, len(chunks), config=config
+        )
         raw_response = extractor_client.chat(messages, max_tokens=max_tokens)
 
         if not raw_response:
@@ -325,8 +351,15 @@ def _run_chunked_extraction(
             continue
 
     if len(chunks) > 1 and all_raw_setups:
-        logger.info(f"  Running merge pass on {len(all_raw_setups)} total setups across {len(chunks)} chunks")
-        chunk_results = [{"setups": all_raw_setups, "extraction_notes": " | ".join(extraction_notes_parts)}]
+        logger.info(
+            f"  Running merge pass on {len(all_raw_setups)} total setups across {len(chunks)} chunks"
+        )
+        chunk_results = [
+            {
+                "setups": all_raw_setups,
+                "extraction_notes": " | ".join(extraction_notes_parts),
+            }
+        ]
         merge_messages = build_merge_prompt(chunk_results)
         merged_raw = extractor_client.chat(merge_messages, max_tokens=max_tokens)
 
@@ -349,7 +382,14 @@ def _run_chunked_extraction(
         extraction_path=path_label,
         merge_attempted=len(chunks) > 1 and bool(all_raw_setups),
     )
-    return _build_result(video, extractor_client, setups, " | ".join(extraction_notes_parts), len(chunks), metrics)
+    return _build_result(
+        video,
+        extractor_client,
+        setups,
+        " | ".join(extraction_notes_parts),
+        len(chunks),
+        metrics,
+    )
 
 
 def _run_single_call_extraction(
@@ -361,11 +401,15 @@ def _run_single_call_extraction(
     llm_clients: dict[str, LLMClient],
 ) -> ExtractionResult | None:
     logger.info("  Extraction path: single_call")
-    messages = build_extraction_prompt(video.transcript_text, video.title, config=config)
+    messages = build_extraction_prompt(
+        video.transcript_text, video.title, config=config
+    )
     raw_response = llm_client.chat(messages, max_tokens=max_tokens)
 
     if not raw_response:
-        logger.warning(f"  Extraction path: single_call_fallback_to_chunked ({FALLBACK_REASON_LLM_CALL_FAILED})")
+        logger.warning(
+            f"  Extraction path: single_call_fallback_to_chunked ({FALLBACK_REASON_LLM_CALL_FAILED})"
+        )
         return None
 
     try:
@@ -410,10 +454,14 @@ def analyze_transcript(
         video_url=video.video_url,
     )
 
-    logger.info(f"Analyzing: [{video.video_id}] {video.title[:60]} ({video.transcript_length:,} chars)")
+    logger.info(
+        f"Analyzing: [{video.video_id}] {video.title[:60]} ({video.transcript_length:,} chars)"
+    )
 
     if _single_call_capable(config, video):
-        result = _run_single_call_extraction(video, extractor_client, config, source, max_tokens, llm_clients)
+        result = _run_single_call_extraction(
+            video, extractor_client, config, source, max_tokens, llm_clients
+        )
         if result is not None:
             return result
         return _run_chunked_extraction(
@@ -458,23 +506,26 @@ def analyze_all_videos(
         except Exception as e:
             logger.error(f"Error analyzing {video.video_id}: {e}")
             # Append empty result so we don't lose track of the video
-            results.append(ExtractionResult(
-                video_id=video.video_id,
-                video_title=video.title,
-                channel_title=video.channel_title,
-                extraction_notes=f"Error: {e}",
-            ))
+            results.append(
+                ExtractionResult(
+                    video_id=video.video_id,
+                    video_title=video.title,
+                    channel_title=video.channel_title,
+                    extraction_notes=f"Error: {e}",
+                )
+            )
 
     total_setups = sum(len(r.setups) for r in results)
     total_actionable = sum(r.metrics.actionable_setup_count for r in results)
-    logger.info(f"\nAnalysis complete: {len(results)} videos, {total_setups} setups ({total_actionable} actionable)")
+    logger.info(
+        f"\nAnalysis complete: {len(results)} videos, {total_setups} setups ({total_actionable} actionable)"
+    )
     return results
 
 
-def _coerce_llm_clients(llm_clients: dict[str, LLMClient] | LLMClient) -> dict[str, LLMClient]:
+def _coerce_llm_clients(
+    llm_clients: dict[str, LLMClient] | LLMClient,
+) -> dict[str, LLMClient]:
     if isinstance(llm_clients, dict):
         return llm_clients
-    return {
-        role: llm_clients
-        for role in ("extractor", "judge", "refiner", "arbiter")
-    }
+    return {role: llm_clients for role in ("extractor", "judge", "refiner", "arbiter")}

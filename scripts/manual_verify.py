@@ -2,6 +2,7 @@
 """Manual verification and DB update for monitoring setups."""
 
 import sys
+
 sys.path.insert(0, "/root/codebase/vhd/tradeextract/files")
 
 from config import load_config
@@ -16,12 +17,18 @@ load_dotenv()
 btc_price = None
 try:
     with httpx.Client(timeout=10) as c:
-        r = c.get("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd")
+        r = c.get(
+            "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd"
+        )
         btc_price = r.json()["bitcoin"]["usd"]
 except Exception as e:
     print(f"[WARN] Could not get BTC price: {e}")
 
-print(f"Current BTC price: ${btc_price:,.0f}" if btc_price else "Could not determine BTC price")
+print(
+    f"Current BTC price: ${btc_price:,.0f}"
+    if btc_price
+    else "Could not determine BTC price"
+)
 
 cfg = load_config()
 coll = get_collection(cfg)
@@ -56,7 +63,7 @@ for i, s in enumerate(monitoring):
     conf = s.get("confidence")
     sl = s.get("stop_loss", {}).get("price")
 
-    print(f"\nSETUP {i+1} [{sid}...]")
+    print(f"\nSETUP {i + 1} [{sid}...]")
     print(f"  {s['asset']['ticker']} {s['direction'].upper():5}  Entry: {eprice}")
     print(f"  TPs: {', '.join(tps) or 'none'}")
     print(f"  SL:  {'NOT DEFINED' if not sl else f'${sl:,.0f}'}")
@@ -116,12 +123,14 @@ for i, s in enumerate(monitoring):
         new_status = None  # keep as monitoring
     elif "above" in ts and "71" in ts:
         # LONG @ $71K → $80K target (ECKrown Apr 9)
-        verdict = "TRIGGERED — BTC=$78,693 is above $71K. $4K+ move captured. Target $80K."
+        verdict = (
+            "TRIGGERED — BTC=$78,693 is above $71K. $4K+ move captured. Target $80K."
+        )
         action = "MONITOR for continuation — entry window passed, valid for position management"
         new_status = None  # keep as monitoring
 
     verdicts.append((full_id, verdict, action, new_status))
-    print(f"\nSETUP {i+1} [{sid}...]: {verdict}")
+    print(f"\nSETUP {i + 1} [{sid}...]: {verdict}")
     print(f"  → {action}")
 
 print()
@@ -134,23 +143,29 @@ for full_id, verdict, action, new_status in verdicts:
     if new_status:
         result = coll.update_one(
             {"setup_id": full_id},
-            {"$set": {
-                "status": new_status,
-                "quality_gate_passed": False,
-                "updated_at": datetime.utcnow(),
-                "manual_verification": verdict,
-                "manual_action": action,
-            }}
+            {
+                "$set": {
+                    "status": new_status,
+                    "quality_gate_passed": False,
+                    "updated_at": datetime.utcnow(),
+                    "manual_verification": verdict,
+                    "manual_action": action,
+                }
+            },
         )
-        print(f"  {sid_short}: {new_status.upper()} (matched={result.matched_count}, modified={result.modified_count})")
+        print(
+            f"  {sid_short}: {new_status.upper()} (matched={result.matched_count}, modified={result.modified_count})"
+        )
     else:
         result = coll.update_one(
             {"setup_id": full_id},
-            {"$set": {
-                "updated_at": datetime.utcnow(),
-                "manual_verification": verdict,
-                "manual_action": action,
-            }}
+            {
+                "$set": {
+                    "updated_at": datetime.utcnow(),
+                    "manual_verification": verdict,
+                    "manual_action": action,
+                }
+            },
         )
         print(f"  {sid_short}: MONITORING (annotated: {action[:60]})")
 
@@ -167,11 +182,11 @@ stats = {
     "total": coll.count_documents({}),
 }
 print(f"""
-  Total setups: {stats['total']}
-  PENDING:     {stats['pending']} (actionable — engine executes)
-  MONITORING:   {stats['monitoring']} (conditional — manual review)
-  SKIPPED:      {stats['skipped']}
-  HIT_TP:       {stats['hit_tp']}
+  Total setups: {stats["total"]}
+  PENDING:     {stats["pending"]} (actionable — engine executes)
+  MONITORING:   {stats["monitoring"]} (conditional — manual review)
+  SKIPPED:      {stats["skipped"]}
+  HIT_TP:       {stats["hit_tp"]}
 """)
 
 # Show remaining monitoring setups
@@ -185,5 +200,7 @@ if remaining_mon:
         eprice = f"${ep:,.0f}" + (f"-${zh:,.0f}" if zh else "")
         tps = ", ".join(f"${t['price']:,.0f}" for t in s.get("targets", [])) or "none"
         action = s.get("manual_action", "")[:55]
-        print(f"    [{s['setup_id'][:12]}] {s['asset']['ticker']} {s['direction']} @{eprice} | TPs: {tps}")
+        print(
+            f"    [{s['setup_id'][:12]}] {s['asset']['ticker']} {s['direction']} @{eprice} | TPs: {tps}"
+        )
         print(f"      → {action}")

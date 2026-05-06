@@ -38,6 +38,7 @@ def _timestamp() -> str:
 def _build_scratch_config(base_config_path: str, collection_suffix: str) -> Path:
     base_config_path = Path(base_config_path)
     import yaml
+
     with base_config_path.open() as f:
         config = yaml.safe_load(f)
 
@@ -51,8 +52,11 @@ def _build_scratch_config(base_config_path: str, collection_suffix: str) -> Path
     return scratch_config_path
 
 
-def _probe_channel(channel_id: str, api_base_url: str, api_key: str | None, limit: int = 5) -> list[dict]:
+def _probe_channel(
+    channel_id: str, api_base_url: str, api_key: str | None, limit: int = 5
+) -> list[dict]:
     from fetch_videos import YouTubeAPIClient, extract_transcript_text
+
     client = YouTubeAPIClient(api_base_url, api_key=api_key)
     videos = client.get_channel_videos(channel_id, limit=limit * 2)
     available = []
@@ -81,12 +85,15 @@ def run_smoke(args):
 
     if args.channel:
         channels = [
-            c for c in config.get("channels", [])
+            c
+            for c in config.get("channels", [])
             if c.get("handle", "").lower() == args.channel.lower()
             or c.get("title", "").lower() == args.channel.lower()
         ]
         if not channels:
-            print(f"ERROR: Channel '{args.channel}' not found in config.", file=sys.stderr)
+            print(
+                f"ERROR: Channel '{args.channel}' not found in config.", file=sys.stderr
+            )
             return 1
         channel = channels[0]
     else:
@@ -95,7 +102,9 @@ def run_smoke(args):
             print("ERROR: No channels configured.", file=sys.stderr)
             return 1
 
-    print(f"Probing {channel.get('title', channel.get('handle', 'unknown'))} for available transcripts...")
+    print(
+        f"Probing {channel.get('title', channel.get('handle', 'unknown'))} for available transcripts..."
+    )
     api_url = config["api"]["youtube_base_url"]
     api_key = config["api"].get("api_key")
     candidates = _probe_channel(
@@ -105,23 +114,33 @@ def run_smoke(args):
         limit=args.videos_per_channel,
     )
     if not candidates:
-        print(f"WARNING: No transcript-backed videos found for {channel.get('title')}. Exiting.")
+        print(
+            f"WARNING: No transcript-backed videos found for {channel.get('title')}. Exiting."
+        )
         return 0
 
-    videos_to_process = candidates[:args.videos_per_channel]
+    videos_to_process = candidates[: args.videos_per_channel]
     print(f"  → {len(videos_to_process)} videos with transcripts available")
 
-    collection_suffix = f"{channel.get('handle', channel.get('channel_id', 'unknown'))}_{_timestamp()}"
+    collection_suffix = (
+        f"{channel.get('handle', channel.get('channel_id', 'unknown'))}_{_timestamp()}"
+    )
     scratch_config_path = _build_scratch_config(base_config_path, collection_suffix)
-    scratch_collection = config["storage"]["collection"] if "storage" in config else f"{SCRATCH_PREFIX}{collection_suffix}"
+    scratch_collection = (
+        config["storage"]["collection"]
+        if "storage" in config
+        else f"{SCRATCH_PREFIX}{collection_suffix}"
+    )
 
     export_path = ROOT_DIR / f"output/smoke_{collection_suffix}.json"
 
     cmd = [
         sys.executable,
         str(ROOT_DIR / "run.py"),
-        "--config", str(scratch_config_path),
-        "--channel", channel.get("handle", channel.get("title", "")),
+        "--config",
+        str(scratch_config_path),
+        "--channel",
+        channel.get("handle", channel.get("title", "")),
         "--export",
     ]
     print(f"\nRunning pipeline against scratch collection: {scratch_collection}")
@@ -139,14 +158,19 @@ def run_smoke(args):
                 payload = json.load(f)
             setups = payload.get("setups", []) if isinstance(payload, dict) else payload
             actionable = [
-                s for s in setups
+                s
+                for s in setups
                 if s.get("quality_gate_passed") and s.get("status") == "pending"
             ]
             print(f"Total setups: {len(setups)}, Actionable: {len(actionable)}")
 
-            if args.min_actionable_rate is not None or args.min_reviewed_count is not None:
+            if (
+                args.min_actionable_rate is not None
+                or args.min_reviewed_count is not None
+            ):
                 _check_thresholds(
-                    actionable, setups,
+                    actionable,
+                    setups,
                     args.min_actionable_rate,
                     args.min_reviewed_count,
                     args.strict,
@@ -164,7 +188,11 @@ def run_smoke(args):
 
 
 def _check_thresholds(actionable, all_setups, min_rate, min_reviewed, strict):
-    reviewed = [s for s in all_setups if s.get("judge_verdict") in ("accept", "reject", "conditional_accept")]
+    reviewed = [
+        s
+        for s in all_setups
+        if s.get("judge_verdict") in ("accept", "reject", "conditional_accept")
+    ]
     total = len(all_setups)
     rate = len(actionable) / total if total > 0 else 0.0
 
@@ -189,16 +217,38 @@ def _check_thresholds(actionable, all_setups, min_rate, min_reviewed, strict):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="E2E smoke test for trade extraction pipeline")
-    parser.add_argument("--config", default=None, help="Path to pipeline.yaml (default: pipeline.yaml)")
-    parser.add_argument("--channel", default=None, help="Channel to test (handle or title, default: first channel)")
-    parser.add_argument("--videos-per-channel", type=int, default=1, help="Number of videos per channel to process")
-    parser.add_argument("--min-actionable-rate", type=float, default=None,
-                        help="Minimum actionable rate (0.0-1.0). Default: informational only.")
-    parser.add_argument("--min-reviewed-count", type=int, default=None,
-                        help="Minimum number of judge-reviewed setups. Default: informational only.")
-    parser.add_argument("--strict", action="store_true",
-                        help="Exit non-zero if thresholds are not met")
+    parser = argparse.ArgumentParser(
+        description="E2E smoke test for trade extraction pipeline"
+    )
+    parser.add_argument(
+        "--config", default=None, help="Path to pipeline.yaml (default: pipeline.yaml)"
+    )
+    parser.add_argument(
+        "--channel",
+        default=None,
+        help="Channel to test (handle or title, default: first channel)",
+    )
+    parser.add_argument(
+        "--videos-per-channel",
+        type=int,
+        default=1,
+        help="Number of videos per channel to process",
+    )
+    parser.add_argument(
+        "--min-actionable-rate",
+        type=float,
+        default=None,
+        help="Minimum actionable rate (0.0-1.0). Default: informational only.",
+    )
+    parser.add_argument(
+        "--min-reviewed-count",
+        type=int,
+        default=None,
+        help="Minimum number of judge-reviewed setups. Default: informational only.",
+    )
+    parser.add_argument(
+        "--strict", action="store_true", help="Exit non-zero if thresholds are not met"
+    )
     args = parser.parse_args()
 
     return run_smoke(args)

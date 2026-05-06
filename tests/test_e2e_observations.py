@@ -57,10 +57,11 @@ class E2EObservationTests(unittest.TestCase):
         import inspect
 
         source = inspect.getsource(upsert_setup)
-        attribute_access_pattern = re.compile(r'result\.upserted_count\b')
+        attribute_access_pattern = re.compile(r"result\.upserted_count\b")
         matches = attribute_access_pattern.findall(source)
         self.assertEqual(
-            len(matches), 0,
+            len(matches),
+            0,
             f"upsert_setup should use result.upserted_id, not result.upserted_count. "
             f"Found: {matches}",
         )
@@ -85,7 +86,9 @@ class E2EObservationTests(unittest.TestCase):
                 break
 
         if bad_zone_setup:
-            issue_codes = {issue.get("code") for issue in bad_zone_setup.get("quality_issues", [])}
+            issue_codes = {
+                issue.get("code") for issue in bad_zone_setup.get("quality_issues", [])
+            }
             self.assertTrue(
                 issue_codes & {"entry_zone_too_wide", "mixed_price_scales"},
                 f"Expected entry_zone_too_wide or mixed_price_scales in {issue_codes}",
@@ -143,7 +146,9 @@ class E2EObservationTests(unittest.TestCase):
         from setup_parser import safe_float
 
         result = safe_float("70.5,000")
-        self.assertIsNone(result, "Malformed '70.5,000' should be rejected, not mis-parsed")
+        self.assertIsNone(
+            result, "Malformed '70.5,000' should be rejected, not mis-parsed"
+        )
 
     def test_chart_entry_zone_ordering_normalized(self) -> None:
         """
@@ -160,7 +165,8 @@ class E2EObservationTests(unittest.TestCase):
             zone_high = entry.get("zone_high")
             if zone_low is not None and zone_high is not None:
                 self.assertLessEqual(
-                    zone_low, zone_high,
+                    zone_low,
+                    zone_high,
                     f"zone_low ({zone_low}) should not exceed zone_high ({zone_high})",
                 )
 
@@ -181,7 +187,9 @@ class StorageUpdateResultTests(unittest.TestCase):
         source = inspect.getsource(upsert_setup)
         self.assertIn("upserted_id", source)
 
-        mock_result = type("UpdateResult", (), {"upserted_id": "fake_id", "modified_count": 0})()
+        mock_result = type(
+            "UpdateResult", (), {"upserted_id": "fake_id", "modified_count": 0}
+        )()
         self.assertEqual(mock_result.upserted_id, "fake_id")
         self.assertFalse(hasattr(mock_result, "upserted_count"))
 

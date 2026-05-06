@@ -35,7 +35,9 @@ def get_allowed_trade_tickers(config: dict) -> set[str]:
 
 def get_ticker_aliases(config: dict) -> dict[str, set[str]]:
     aliases: dict[str, set[str]] = {
-        canonical: {_normalize_symbol(alias) for alias in alias_set if _normalize_symbol(alias)}
+        canonical: {
+            _normalize_symbol(alias) for alias in alias_set if _normalize_symbol(alias)
+        }
         for canonical, alias_set in DEFAULT_TICKER_ALIASES.items()
     }
 
@@ -59,7 +61,9 @@ def get_ticker_aliases(config: dict) -> dict[str, set[str]]:
     return aliases
 
 
-def normalize_ticker_symbol(raw_ticker: str | None, *, full_name: str | None = None, config: dict) -> str:
+def normalize_ticker_symbol(
+    raw_ticker: str | None, *, full_name: str | None = None, config: dict
+) -> str:
     raw_symbol = _normalize_symbol(raw_ticker)
     full_name_symbol = _normalize_symbol(full_name)
     aliases = get_ticker_aliases(config)
@@ -96,7 +100,6 @@ def build_extraction_scope_note(config: dict) -> str:
     )
 
 
-
 def text_mentions_ticker(text: str | None, ticker: str, config: dict) -> bool:
     normalized_text = _normalize_symbol(text)
     if not normalized_text:
@@ -110,17 +113,17 @@ def text_mentions_ticker(text: str | None, ticker: str, config: dict) -> bool:
     return any(alias and alias in normalized_text for alias in aliases)
 
 
-
 def setup_has_explicit_asset_context(setup: TradeSetup, config: dict) -> bool:
     ticker = setup.asset.ticker
     if not ticker or ticker.upper() == "UNKNOWN":
         return False
 
     evidence_text = " ".join(
-        part for part in (setup.raw_quote, setup.evidence_excerpt, setup.analyst_notes) if part
+        part
+        for part in (setup.raw_quote, setup.evidence_excerpt, setup.analyst_notes)
+        if part
     )
     return text_mentions_ticker(evidence_text, ticker, config)
-
 
 
 def _normalize_symbol(value: str | None) -> str:

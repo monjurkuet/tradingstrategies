@@ -63,7 +63,9 @@ class ReviewDatasetTests(unittest.TestCase):
         )
         self.assertEqual(classify_review_bucket(setup), "revise_case")
 
-    def test_classify_review_bucket_handles_legacy_export_without_review_fields(self) -> None:
+    def test_classify_review_bucket_handles_legacy_export_without_review_fields(
+        self,
+    ) -> None:
         setup = make_setup("legacy-1")
         setup.pop("quality_gate_passed")
         setup.pop("judge_verdict")
@@ -100,7 +102,10 @@ class ReviewDatasetTests(unittest.TestCase):
         )
 
         self.assertEqual(review_set["sample_size_actual"], 4)
-        candidate_ids = [candidate["current_system"]["setup_id"] for candidate in review_set["candidates"]]
+        candidate_ids = [
+            candidate["current_system"]["setup_id"]
+            for candidate in review_set["candidates"]
+        ]
         self.assertIn("gld-weird", candidate_ids)
         self.assertIn("accept-1", candidate_ids)
         self.assertIn("dup-2", candidate_ids)

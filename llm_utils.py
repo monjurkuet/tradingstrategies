@@ -90,7 +90,9 @@ class LLMClient:
                     )
                     time.sleep(self.retry_backoff_seconds * attempt)
                     continue
-                logger.error("LLM HTTP error: %s — %s", status_code, exc.response.text[:300])
+                logger.error(
+                    "LLM HTTP error: %s — %s", status_code, exc.response.text[:300]
+                )
                 return None
             except (httpx.TimeoutException, httpx.RequestError) as exc:
                 if attempt < total_attempts:
@@ -104,7 +106,9 @@ class LLMClient:
                     continue
                 logger.error("LLM call failed: %s", exc)
                 return None
-            except Exception as exc:  # pragma: no cover - defensive catch for provider quirks
+            except (
+                Exception
+            ) as exc:  # pragma: no cover - defensive catch for provider quirks
                 logger.error("LLM call failed: %s", exc)
                 return None
 
@@ -123,14 +127,16 @@ def extract_json_text(raw: str) -> Optional[str]:
 
     candidates = [text]
 
-    fence_match = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL | re.IGNORECASE)
+    fence_match = re.match(
+        r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL | re.IGNORECASE
+    )
     if fence_match:
         candidates.append(fence_match.group(1).strip())
 
     first_brace = text.find("{")
     last_brace = text.rfind("}")
     if first_brace != -1 and last_brace != -1 and last_brace > first_brace:
-        candidates.append(text[first_brace:last_brace + 1].strip())
+        candidates.append(text[first_brace : last_brace + 1].strip())
 
     for candidate in candidates:
         try:
@@ -163,8 +169,12 @@ def build_llm_client(config: dict, role: str) -> LLMClient:
         base_url=role_config["base_url"],
         model=role_config["model"],
         api_key=role_config.get("api_key"),
-        timeout=role_config.get("request_timeout", config["llm"].get("request_timeout", 120)),
-        temperature=role_config.get("temperature", config["llm"].get("temperature", 0.1)),
+        timeout=role_config.get(
+            "request_timeout", config["llm"].get("request_timeout", 120)
+        ),
+        temperature=role_config.get(
+            "temperature", config["llm"].get("temperature", 0.1)
+        ),
         max_retries=role_config.get("max_retries", config["llm"].get("max_retries", 2)),
         retry_backoff_seconds=role_config.get(
             "retry_backoff_seconds",

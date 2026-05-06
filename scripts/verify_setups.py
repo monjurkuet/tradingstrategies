@@ -14,7 +14,10 @@ try:
     price = r.json().get("current_price", 0)
 except Exception:
     try:
-        r2 = httpx.get("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd", timeout=10)
+        r2 = httpx.get(
+            "https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd",
+            timeout=10,
+        )
         price = r2.json()["bitcoin"]["usd"]
     except Exception as e:
         print(f"Could not get BTC price: {e}")
@@ -61,10 +64,12 @@ else:
         sl = s.get("stop_loss", {}).get("price")
         conf = s.get("confidence")
 
-        print(f"\nSETUP {i+1}: [{setup_id}]")
+        print(f"\nSETUP {i + 1}: [{setup_id}]")
         print(f"  Channel: {channel} ({vdate})")
         print(f"  Video:   {vid}")
-        print(f"  {s['asset']['ticker']} {s['direction'].upper():5}  Entry: {eprice_str}")
+        print(
+            f"  {s['asset']['ticker']} {s['direction'].upper():5}  Entry: {eprice_str}"
+        )
         print(f"  TPs:     {', '.join(tps) or 'none'}")
         print(f"  SL:      {'NOT DEFINED' if not sl else f'${sl:,.0f}'}")
         print(f"  Conf:    {conf}/5")
@@ -75,7 +80,9 @@ else:
 
         if price:
             trigger_str = " ".join(triggers).lower()
-            if "71,000" in trigger_str or ("71" in trigger_str and "above" in trigger_str):
+            if "71,000" in trigger_str or (
+                "71" in trigger_str and "above" in trigger_str
+            ):
                 if "above" in trigger_str:
                     status = "TRIGGERED" if price > 71000 else "NOT TRIGGERED"
                     print(f"  [BTC=${price:,.0f}] Close ABOVE $71K trigger: {status}")
@@ -113,8 +120,10 @@ else:
         channel = s.get("source", {}).get("channel_title", "?")[:20]
 
         sl_str = "NOT DEFINED" if not sl else f"${sl:,.0f}"
-        print(f"\nSETUP {i+1}: {s['setup_id'][:12]} | {channel} ({vdate})")
-        print(f"  {s['asset']['ticker']} {s['direction'].upper():5}  Entry: {eprice_str}")
+        print(f"\nSETUP {i + 1}: {s['setup_id'][:12]} | {channel} ({vdate})")
+        print(
+            f"  {s['asset']['ticker']} {s['direction'].upper():5}  Entry: {eprice_str}"
+        )
         print(f"  SL: {sl_str}  TPs: {', '.join(tps) or 'none'}  Conf: {conf}/5")
 
 print()

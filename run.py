@@ -69,11 +69,16 @@ def export_to_json(results, output_path: str):
 
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w") as f:
-        json.dump({
-            "exported_at": datetime.utcnow().isoformat(),
-            "total_setups": len(all_setups),
-            "setups": all_setups,
-        }, f, indent=2, default=str)
+        json.dump(
+            {
+                "exported_at": datetime.utcnow().isoformat(),
+                "total_setups": len(all_setups),
+                "setups": all_setups,
+            },
+            f,
+            indent=2,
+            default=str,
+        )
 
     print(f"\nExported {len(all_setups)} setups to {output_path}")
 
@@ -87,15 +92,15 @@ def run_pipeline(args, config: dict):
 
     extractor_config = config["llm"]["extractor"]
     judge_config = config["llm"]["judge"]
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("  TRADE SETUP EXTRACTION PIPELINE")
-    print("="*60)
+    print("=" * 60)
     print(f"  API:   {config['api']['youtube_base_url']}")
     print(f"  Extractor: {extractor_config['base_url']} ({extractor_config['model']})")
     print(f"  Judge:     {judge_config['base_url']} ({judge_config['model']})")
     print(f"  Limit: {config['fetch']['videos_per_channel']} videos per channel")
     print(f"  Run ID:    {run_id}")
-    print("="*60 + "\n")
+    print("=" * 60 + "\n")
 
     reset_fetch_outcomes()
     reset_sync_outcomes()
@@ -117,9 +122,10 @@ def run_pipeline(args, config: dict):
 
     if args.channel:
         channels = [
-            c for c in config["channels"]
-            if c["handle"].lower() == args.channel.lower() or
-               c["title"].lower() == args.channel.lower()
+            c
+            for c in config["channels"]
+            if c["handle"].lower() == args.channel.lower()
+            or c["title"].lower() == args.channel.lower()
         ]
         if not channels:
             print(f"ERROR: Channel '{args.channel}' not found in config.")
@@ -127,29 +133,47 @@ def run_pipeline(args, config: dict):
 
         videos = []
         for ch in channels:
-            videos.extend(fetch_sync_videos_for_channel(
-                config,
-                ch,
-                sync_new_only=getattr(args, "sync_new_only", True),
-                max_new_videos_per_channel=getattr(args, "max_new_videos_per_channel", None),
-                include_transcript_retries=getattr(args, "include_transcript_retries", False),
-                include_failed_analysis_retries=getattr(args, "include_failed_analysis_retries", False),
-                sync_mode=getattr(args, "sync_mode", "recent"),
-                sync_max_videos=getattr(args, "sync_max_videos", None),
-                run_id=run_id,
-            ))
+            videos.extend(
+                fetch_sync_videos_for_channel(
+                    config,
+                    ch,
+                    sync_new_only=getattr(args, "sync_new_only", True),
+                    max_new_videos_per_channel=getattr(
+                        args, "max_new_videos_per_channel", None
+                    ),
+                    include_transcript_retries=getattr(
+                        args, "include_transcript_retries", False
+                    ),
+                    include_failed_analysis_retries=getattr(
+                        args, "include_failed_analysis_retries", False
+                    ),
+                    sync_mode=getattr(args, "sync_mode", "recent"),
+                    sync_max_videos=getattr(args, "sync_max_videos", None),
+                    run_id=run_id,
+                )
+            )
     else:
         config_for_sync = dict(config)
         config_for_sync["sync"] = dict(config.get("sync", {}))
-        config_for_sync["sync"]["mode"] = getattr(args, "sync_mode", config_for_sync["sync"].get("mode", "recent"))
+        config_for_sync["sync"]["mode"] = getattr(
+            args, "sync_mode", config_for_sync["sync"].get("mode", "recent")
+        )
         if getattr(args, "sync_max_videos", None) is not None:
-            config_for_sync["sync"]["max_videos_per_channel"] = int(args.sync_max_videos)
+            config_for_sync["sync"]["max_videos_per_channel"] = int(
+                args.sync_max_videos
+            )
         videos = fetch_sync_videos(
             config_for_sync,
             sync_new_only=getattr(args, "sync_new_only", True),
-            include_transcript_retries=getattr(args, "include_transcript_retries", False),
-            include_failed_analysis_retries=getattr(args, "include_failed_analysis_retries", False),
-            max_new_videos_per_channel=getattr(args, "max_new_videos_per_channel", None),
+            include_transcript_retries=getattr(
+                args, "include_transcript_retries", False
+            ),
+            include_failed_analysis_retries=getattr(
+                args, "include_failed_analysis_retries", False
+            ),
+            max_new_videos_per_channel=getattr(
+                args, "max_new_videos_per_channel", None
+            ),
             run_id=run_id,
         )
 
@@ -210,12 +234,16 @@ def run_pipeline(args, config: dict):
     # ── Phase 3: Storage ──────────────────────────────────────────────────────
     print("[ Phase 3 ] Storing setups in MongoDB...")
     counts = store_results(results, config)
-    print(f"  → inserted: {counts['inserted']}, updated: {counts['updated']}, errors: {counts['errors']}\n")
+    print(
+        f"  → inserted: {counts['inserted']}, updated: {counts['updated']}, errors: {counts['errors']}\n"
+    )
 
     try:
         ledger = get_video_ledger_collection(config)
         for result in results:
-            mark_extraction_completed(ledger, result.video_id, setup_count=len(result.setups), run_id=run_id)
+            mark_extraction_completed(
+                ledger, result.video_id, setup_count=len(result.setups), run_id=run_id
+            )
     except Exception as exc:
         print(f"WARNING: Video ledger extraction update failed: {exc}\n")
 
@@ -272,12 +300,20 @@ def _print_summary(results, config: dict):
 
         for setup in result.setups:
             for issue in setup.quality_issues:
-                code = getattr(issue, "code", None) or (issue.get("code") if isinstance(issue, dict) else None)
+                code = getattr(issue, "code", None) or (
+                    issue.get("code") if isinstance(issue, dict) else None
+                )
                 if code:
                     all_issue_codes[code] += 1
             verdict = getattr(setup, "judge_verdict", None)
-            judge_verdict = verdict.value if hasattr(verdict, "value") else str(verdict or "")
-            status = setup.status.value if hasattr(setup.status, "value") else str(setup.status)
+            judge_verdict = (
+                verdict.value if hasattr(verdict, "value") else str(verdict or "")
+            )
+            status = (
+                setup.status.value
+                if hasattr(setup.status, "value")
+                else str(setup.status)
+            )
             if status == SetupStatus.SKIPPED.value:
                 if judge_verdict in ("reject",):
                     review_rejects += 1
@@ -291,7 +327,8 @@ def _print_summary(results, config: dict):
             print(f"  [{result.channel_title}] {result.video_id}: no setups found")
             continue
         actionable = [
-            s for s in result.setups
+            s
+            for s in result.setups
             if s.is_actionable(
                 min_confidence=min_confidence,
                 require_entry=require_entry,
@@ -324,14 +361,18 @@ def _print_summary(results, config: dict):
             if setup.entry.price:
                 entry_str = f"@ ${setup.entry.price:,.0f}"
             elif setup.entry.zone_low and setup.entry.zone_high:
-                entry_str = f"zone ${setup.entry.zone_low:,.0f}–${setup.entry.zone_high:,.0f}"
+                entry_str = (
+                    f"zone ${setup.entry.zone_low:,.0f}–${setup.entry.zone_high:,.0f}"
+                )
             else:
                 entry_str = "no price"
             tps = ", ".join(f"${t.price:,.0f}" for t in setup.targets[:2])
             sl = f"${setup.stop_loss.price:,.0f}" if setup.stop_loss.price else "no SL"
-            print(f" • {setup.asset.ticker} {setup.direction.value.upper()} {entry_str} | TP: {tps or 'none'} | SL: {sl} | conf: {setup.confidence}/5")
+            print(
+                f" • {setup.asset.ticker} {setup.direction.value.upper()} {entry_str} | TP: {tps or 'none'} | SL: {sl} | conf: {setup.confidence}/5"
+            )
         if len(actionable) > 5:
-            print(f" ... and {len(actionable)-5} more")
+            print(f" ... and {len(actionable) - 5} more")
 
     print(f"  Extraction paths used: {dict(paths)}")
     print(
@@ -346,22 +387,68 @@ def _print_summary(results, config: dict):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="YouTube → Trade Setup Extraction Pipeline")
+    parser = argparse.ArgumentParser(
+        description="YouTube → Trade Setup Extraction Pipeline"
+    )
     parser.add_argument("--config", default=None, help="Path to pipeline.yaml")
-    parser.add_argument("--channel", default=None, help="Only process one channel (by handle or title)")
-    parser.add_argument("--videos-per-channel", type=int, default=None, help="Override videos per channel for this run")
-    parser.add_argument("--dry-run", action="store_true", help="Skip storage, just print results")
+    parser.add_argument(
+        "--channel", default=None, help="Only process one channel (by handle or title)"
+    )
+    parser.add_argument(
+        "--videos-per-channel",
+        type=int,
+        default=None,
+        help="Override videos per channel for this run",
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Skip storage, just print results"
+    )
     parser.set_defaults(sync_new_only=True)
-    parser.add_argument("--sync-new-only", action="store_true", help="Only process latest unseen uploads (default)")
-    parser.add_argument("--include-transcript-retries", action="store_true", help="Include transcript retry backlog in selection")
-    parser.add_argument("--include-failed-analysis-retries", action="store_true", help="Include failed/in-progress analysis retry backlog in selection")
-    parser.add_argument("--sync-mode", choices=["recent", "all"], default="recent", help="Upstream tracked-channel sync mode")
-    parser.add_argument("--sync-max-videos", type=int, default=None, help="Max videos per channel when sync mode is all")
-    parser.add_argument("--max-new-videos-per-channel", type=int, default=None, help="Cap brand-new uploads selected per channel")
-    parser.add_argument("--export", default=None, action="store_true",
-                        help="Export results to JSON file (default: from output.export_json in config)")
-    parser.add_argument("--check-config", action="store_true", help="Validate resolved config and exit")
-    parser.add_argument("--log-level", default=None, help="Logging level (DEBUG, INFO, WARNING)")
+    parser.add_argument(
+        "--sync-new-only",
+        action="store_true",
+        help="Only process latest unseen uploads (default)",
+    )
+    parser.add_argument(
+        "--include-transcript-retries",
+        action="store_true",
+        help="Include transcript retry backlog in selection",
+    )
+    parser.add_argument(
+        "--include-failed-analysis-retries",
+        action="store_true",
+        help="Include failed/in-progress analysis retry backlog in selection",
+    )
+    parser.add_argument(
+        "--sync-mode",
+        choices=["recent", "all"],
+        default="recent",
+        help="Upstream tracked-channel sync mode",
+    )
+    parser.add_argument(
+        "--sync-max-videos",
+        type=int,
+        default=None,
+        help="Max videos per channel when sync mode is all",
+    )
+    parser.add_argument(
+        "--max-new-videos-per-channel",
+        type=int,
+        default=None,
+        help="Cap brand-new uploads selected per channel",
+    )
+    parser.add_argument(
+        "--export",
+        default=None,
+        action="store_true",
+        help="Export results to JSON file (default: from output.export_json in config)",
+    )
+    parser.add_argument(
+        "--check-config", action="store_true", help="Validate resolved config and exit"
+    )
+    parser.add_argument(
+        "--log-level", default=None, help="Logging level (DEBUG, INFO, WARNING)"
+    )
     args = parser.parse_args()
 
     try:
@@ -370,7 +457,11 @@ def main():
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 1
 
-    config_log_level = config.get("output", {}).get("log_level", "INFO") if isinstance(config.get("output"), dict) else "INFO"
+    config_log_level = (
+        config.get("output", {}).get("log_level", "INFO")
+        if isinstance(config.get("output"), dict)
+        else "INFO"
+    )
     effective_log_level = args.log_level or config_log_level
     setup_logging(effective_log_level)
 
@@ -380,7 +471,15 @@ def main():
         return 0
 
     export_config = config.get("output", {})
-    should_export = args.export if args.export is not None else bool(export_config.get("export_json", True) if isinstance(export_config, dict) else True)
+    should_export = (
+        args.export
+        if args.export is not None
+        else bool(
+            export_config.get("export_json", True)
+            if isinstance(export_config, dict)
+            else True
+        )
+    )
     args.export = should_export
 
     run_pipeline(args, config)

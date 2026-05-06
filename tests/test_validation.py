@@ -34,11 +34,7 @@ class AssetPriceBoundsTests(unittest.TestCase):
     def test_config_bounds_override_defaults(self) -> None:
         """Config bounds should override defaults."""
         config = {
-            "quality": {
-                "asset_price_bounds": {
-                    "BTC": {"min": 50000, "max": 200000}
-                }
-            }
+            "quality": {"asset_price_bounds": {"BTC": {"min": 50000, "max": 200000}}}
         }
         bounds = _asset_price_bounds(config, "BTC")
         self.assertEqual(bounds["min"], 50000)

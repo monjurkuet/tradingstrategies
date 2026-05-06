@@ -52,7 +52,7 @@ def get_collection(config: dict) -> Any:
 def compute_new_setup_id(doc: dict) -> str:
     """
     Compute what the new setup_id would be based on current _compute_id() logic.
-    
+
     The fingerprint includes:
     - video_id (source)
     - ticker (asset)
@@ -85,27 +85,29 @@ def compute_new_setup_id(doc: dict) -> str:
     triggers = doc.get("trigger_conditions", [])
     validations = doc.get("validation_conditions", [])
     invalidations = doc.get("invalidation_conditions", [])
-    
+
     sorted_triggers = sorted(triggers) if isinstance(triggers, list) else []
     sorted_validations = sorted(validations) if isinstance(validations, list) else []
-    sorted_invalidations = sorted(invalidations) if isinstance(invalidations, list) else []
+    sorted_invalidations = (
+        sorted(invalidations) if isinstance(invalidations, list) else []
+    )
 
     # Get source video_id
     source = doc.get("source", {})
     video_id = source.get("video_id", "")
-    
+
     # Get asset ticker
     asset = doc.get("asset", {})
     ticker = asset.get("ticker", "")
-    
+
     # Get direction
     direction = doc.get("direction", "")
     direction_value = direction if isinstance(direction, str) else str(direction)
-    
+
     # Get timeframe
     timeframe = doc.get("timeframe", "")
     timeframe_value = timeframe if isinstance(timeframe, str) else str(timeframe)
-    
+
     # Get stop_loss
     stop_loss = doc.get("stop_loss", {})
     stop_loss_price = stop_loss.get("price") or 0
@@ -146,7 +148,7 @@ def analyze_timestamp_fields(doc: dict) -> dict:
     timestamp_fields = ["extracted_at", "updated_at", "expires_at"]
     bson_count = 0
     string_count = 0
-    
+
     for field in timestamp_fields:
         value = doc.get(field)
         if value is None:
@@ -155,7 +157,7 @@ def analyze_timestamp_fields(doc: dict) -> dict:
             bson_count += 1
         elif is_iso_string(value):
             string_count += 1
-    
+
     # Also check status_history timestamps
     history = doc.get("status_history", [])
     for entry in history:
@@ -166,14 +168,14 @@ def analyze_timestamp_fields(doc: dict) -> dict:
                     bson_count += 1
                 elif is_iso_string(ts):
                     string_count += 1
-    
+
     return {"bson_datetime": bson_count, "iso_string": string_count}
 
 
 def run_audit(config: dict, verbose: bool = False) -> dict:
     """
     Run the audit and return a report dictionary.
-    
+
     Returns:
         dict with keys:
         - total_docs: total documents analyzed
@@ -183,7 +185,7 @@ def run_audit(config: dict, verbose: bool = False) -> dict:
         - changes: list of {old_id, new_id, ticker, direction} (empty unless verbose)
     """
     collection = get_collection(config)
-    
+
     report = {
         "total_docs": 0,
         "would_change_id": 0,
@@ -191,57 +193,74 @@ def run_audit(config: dict, verbose: bool = False) -> dict:
         "duplicate_risks": [],
         "changes": [],
     }
-    
+
     # Track new_ids to detect duplicates
     new_id_to_old_ids: dict[str, list[str]] = defaultdict(list)
-    
+
     # Query all documents
-    cursor = collection.find({}, {"setup_id": 1, "source": 1, "asset": 1, 
-                                   "direction": 1, "timeframe": 1, "entry": 1,
-                                   "targets": 1, "stop_loss": 1,
-                                   "trigger_conditions": 1, "validation_conditions": 1,
-                                   "invalidation_conditions": 1,
-                                   "extracted_at": 1, "updated_at": 1, "expires_at": 1,
-                                   "status_history": 1})
-    
+    cursor = collection.find(
+        {},
+        {
+            "setup_id": 1,
+            "source": 1,
+            "asset": 1,
+            "direction": 1,
+            "timeframe": 1,
+            "entry": 1,
+            "targets": 1,
+            "stop_loss": 1,
+            "trigger_conditions": 1,
+            "validation_conditions": 1,
+            "invalidation_conditions": 1,
+            "extracted_at": 1,
+            "updated_at": 1,
+            "expires_at": 1,
+            "status_history": 1,
+        },
+    )
+
     for doc in cursor:
         report["total_docs"] += 1
         old_id = doc.get("setup_id", "")
         new_id = compute_new_setup_id(doc)
-        
+
         # Track for duplicate detection
         new_id_to_old_ids[new_id].append(old_id)
-        
+
         if new_id != old_id:
             report["would_change_id"] += 1
             if verbose:
-                report["changes"].append({
-                    "old_id": old_id,
-                    "new_id": new_id,
-                    "ticker": doc.get("asset", {}).get("ticker", ""),
-                    "direction": doc.get("direction", ""),
-                })
-        
+                report["changes"].append(
+                    {
+                        "old_id": old_id,
+                        "new_id": new_id,
+                        "ticker": doc.get("asset", {}).get("ticker", ""),
+                        "direction": doc.get("direction", ""),
+                    }
+                )
+
         # Analyze timestamps
         ts_analysis = analyze_timestamp_fields(doc)
         report["timestamp_analysis"]["bson_datetime"] += ts_analysis["bson_datetime"]
         report["timestamp_analysis"]["iso_string"] += ts_analysis["iso_string"]
-    
+
     # Find duplicates (new_id mapped to multiple old_ids)
     for new_id, old_ids in new_id_to_old_ids.items():
         if len(old_ids) > 1:
             # Filter out empty old_ids and dedupe
             unique_old_ids = list(set(oid for oid in old_ids if oid))
             if len(unique_old_ids) > 1:
-                report["duplicate_risks"].append({
-                    "new_id": new_id,
-                    "old_ids": unique_old_ids,
-                    "count": len(unique_old_ids),
-                })
-    
+                report["duplicate_risks"].append(
+                    {
+                        "new_id": new_id,
+                        "old_ids": unique_old_ids,
+                        "count": len(unique_old_ids),
+                    }
+                )
+
     # Sort duplicate risks by count descending
     report["duplicate_risks"].sort(key=lambda x: x["count"], reverse=True)
-    
+
     return report
 
 
@@ -264,19 +283,21 @@ def format_human_report(report: dict) -> str:
         "",
         "--- Duplicate Risk Report ---",
     ]
-    
+
     if report["duplicate_risks"]:
         lines.append(f"Potential duplicate new_ids:  {len(report['duplicate_risks'])}")
         for risk in report["duplicate_risks"][:10]:  # Show first 10
             lines.append(f"  - {risk['new_id']}: {risk['count']} old_ids")
             lines.append(f"    old_ids: {', '.join(risk['old_ids'][:5])}")
-            if len(risk['old_ids']) > 5:
+            if len(risk["old_ids"]) > 5:
                 lines.append(f"    ... and {len(risk['old_ids']) - 5} more")
         if len(report["duplicate_risks"]) > 10:
-            lines.append(f"  ... and {len(report['duplicate_risks']) - 10} more duplicate risks")
+            lines.append(
+                f"  ... and {len(report['duplicate_risks']) - 10} more duplicate risks"
+            )
     else:
         lines.append("No duplicate risks detected.")
-    
+
     if report.get("changes"):
         lines.append("")
         lines.append("--- Sample Changes (verbose mode) ---")
@@ -285,12 +306,12 @@ def format_human_report(report: dict) -> str:
             lines.append(f"    {change['old_id']} -> {change['new_id']}")
         if len(report["changes"]) > 20:
             lines.append(f"  ... and {len(report['changes']) - 20} more changes")
-    
+
     lines.append("")
     lines.append("=" * 60)
     lines.append("NOTE: This is a dry-run audit. No changes were made.")
     lines.append("=" * 60)
-    
+
     return "\n".join(lines)
 
 
@@ -317,7 +338,8 @@ Examples:
         help="Output report as JSON instead of human-readable text",
     )
     parser.add_argument(
-        "--verbose", "-v",
+        "--verbose",
+        "-v",
         action="store_true",
         help="Show individual document changes",
     )
@@ -327,31 +349,34 @@ Examples:
         default=None,
         help="Path to config file (default: pipeline.yaml in script parent dir)",
     )
-    
+
     args = parser.parse_args()
     setup_logging(args.verbose)
-    
+
     try:
         config_path = Path(args.config) if args.config else None
         config = load_config(config_path)
         logger.info(f"Loaded config for database: {config['storage']['database']}")
-        
+
         report = run_audit(config, verbose=args.verbose)
-        
+
         if args.json:
             # Remove verbose changes list from JSON output unless verbose
             if not args.verbose and "changes" in report:
-                report["changes"] = f"{len(report.get('changes', []))} changes (use --verbose to see details)"
+                report["changes"] = (
+                    f"{len(report.get('changes', []))} changes (use --verbose to see details)"
+                )
             print(json.dumps(report, indent=2, default=str))
         else:
             print(format_human_report(report))
-        
+
         return 0
-        
+
     except Exception as e:
         logger.error(f"Audit failed: {e}")
         if args.verbose:
             import traceback
+
             traceback.print_exc()
         return 1
 

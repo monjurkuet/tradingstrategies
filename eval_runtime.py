@@ -15,9 +15,10 @@ def resolve_eval_root(
     env: Mapping[str, str] | None = None,
 ) -> Path:
     runtime_env = env if env is not None else os.environ
-    raw_root = explicit_root or runtime_env.get("TRADEEXTRACT_EVAL_ROOT") or default_root
+    raw_root = (
+        explicit_root or runtime_env.get("TRADEEXTRACT_EVAL_ROOT") or default_root
+    )
     return Path(raw_root)
-
 
 
 def resolve_videos_per_channel(

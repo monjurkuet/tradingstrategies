@@ -59,7 +59,11 @@ def reconcile_video_ledger_from_setups(config: dict) -> dict[str, int]:
     ]
     grouped = list(setups.aggregate(pipeline))
     if not grouped:
-        return {"videos_with_setups": 0, "ledger_rows_updated": 0, "ledger_rows_inserted": 0}
+        return {
+            "videos_with_setups": 0,
+            "ledger_rows_updated": 0,
+            "ledger_rows_inserted": 0,
+        }
 
     ops: list[UpdateOne] = []
     for row in grouped:
@@ -99,7 +103,11 @@ def reconcile_video_ledger_from_setups(config: dict) -> dict[str, int]:
         )
 
     if not ops:
-        return {"videos_with_setups": 0, "ledger_rows_updated": 0, "ledger_rows_inserted": 0}
+        return {
+            "videos_with_setups": 0,
+            "ledger_rows_updated": 0,
+            "ledger_rows_inserted": 0,
+        }
 
     result = ledger.bulk_write(ops, ordered=False)
     return {
@@ -124,11 +132,13 @@ def ensure_indexes(collection: Collection):
         collection.create_index([("quality_gate_passed", ASCENDING)])
         collection.create_index([("judge_verdict", ASCENDING)])
         # Compound index for actionable query (status + quality_gate_passed + confidence)
-        collection.create_index([
-            ("status", ASCENDING),
-            ("quality_gate_passed", ASCENDING),
-            ("confidence", DESCENDING),
-        ])
+        collection.create_index(
+            [
+                ("status", ASCENDING),
+                ("quality_gate_passed", ASCENDING),
+                ("confidence", DESCENDING),
+            ]
+        )
         logger.info("MongoDB indexes ensured")
     except Exception as e:
         logger.warning(f"Index creation warning: {e}")
@@ -138,7 +148,9 @@ def ensure_video_ledger_indexes(collection: Collection):
     """Create indexes for the video ingestion ledger."""
     try:
         collection.create_index([("video_id", ASCENDING)], unique=True)
-        collection.create_index([("channel_id", ASCENDING), ("published_at", DESCENDING)])
+        collection.create_index(
+            [("channel_id", ASCENDING), ("published_at", DESCENDING)]
+        )
         collection.create_index([("transcript_status", ASCENDING)])
         collection.create_index([("extraction_status", ASCENDING)])
         collection.create_index([("last_seen_at", DESCENDING)])
@@ -183,7 +195,9 @@ def upsert_discovered_video(
         "channel_title": video.get("channel_title", ""),
         "title": video.get("title", "Untitled"),
         "published_at": published_at,
-        "video_url": video.get("url") or video.get("video_url") or f"https://youtube.com/watch?v={video_id}",
+        "video_url": video.get("url")
+        or video.get("video_url")
+        or f"https://youtube.com/watch?v={video_id}",
         "last_seen_at": now,
         "last_run_id": run_id,
     }
@@ -367,7 +381,10 @@ def select_videos_for_sync(
     new_count = 0
 
     for doc in docs:
-        if eligible_video_ids is not None and doc.get("video_id") not in eligible_video_ids:
+        if (
+            eligible_video_ids is not None
+            and doc.get("video_id") not in eligible_video_ids
+        ):
             continue
 
         extraction_status = doc.get("extraction_status", "not_started")
@@ -380,11 +397,22 @@ def select_videos_for_sync(
         is_new = bool(discovered_at and last_seen_at and discovered_at == last_seen_at)
         retry_at = doc.get("next_transcript_retry_at")
         retry_due = retry_at is None or retry_at <= now
-        retry_eligible = retry_pending_transcripts and transcript_status in {"missing", "requested", "failed"} and retry_due
-        extraction_retry_eligible = retry_failed_extractions and extraction_status in {"failed", "in_progress"}
+        retry_eligible = (
+            retry_pending_transcripts
+            and transcript_status in {"missing", "requested", "failed"}
+            and retry_due
+        )
+        extraction_retry_eligible = retry_failed_extractions and extraction_status in {
+            "failed",
+            "in_progress",
+        }
 
         if sync_new_only:
             if extraction_status != "not_started" or not is_new:
+                continue
+            # A video with a non-default transcript status has already been
+            # attempted and is not "new" even if extraction_status is still not_started.
+            if transcript_status not in ("missing", None):
                 continue
             if max_new_videos is not None and new_count >= max_new_videos:
                 continue
@@ -404,7 +432,9 @@ def select_videos_for_sync(
     eligible.sort(
         key=lambda doc: (
             doc.get("published_at") is None,
-            doc.get("published_at") or doc.get("last_seen_at") or doc.get("discovered_at"),
+            doc.get("published_at")
+            or doc.get("last_seen_at")
+            or doc.get("discovered_at"),
         ),
         reverse=True,
     )
@@ -426,7 +456,7 @@ def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
     # First, try atomic upsert for new documents
     # If the document doesn't exist, this will create it atomically
     # If it exists, we'll need to re-fetch to handle engine-owned status preservation
-    
+
     # Build insert-only fields (only applied on new document creation)
     insert_only_fields = {
         "_created_at": now,
@@ -477,21 +507,23 @@ def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
     # PyMongo UpdateResult exposes upserted_id (not upserted_count).
     # upserted_id is set when a new document was created, None otherwise.
     if result.upserted_id is not None:
-        logger.debug(f"Inserted setup {setup.setup_id} ({setup.asset.ticker} {setup.direction})")
+        logger.debug(
+            f"Inserted setup {setup.setup_id} ({setup.asset.ticker} {setup.direction})"
+        )
         return "inserted"
 
     # Document existed - we need to handle engine-owned status preservation
     # The atomic upsert above already updated the non-status fields,
     # but we need to check and potentially update status + add history
-    
+
     # Fetch current state to check status
     existing = collection.find_one({"setup_id": setup.setup_id})
     if existing is None:
         # Shouldn't happen, but handle gracefully
         return "updated"
-    
+
     current_status = existing.get("status", "")
-    
+
     # Build history entry for this re-extraction
     if is_engine_owned_status(current_status):
         # Status unchanged - record that we re-extracted but didn't change status
@@ -525,7 +557,7 @@ def upsert_setup(setup: TradeSetup, collection: Collection) -> str:
         {"setup_id": setup.setup_id},
         {"$push": {"status_history": history_entry}},
     )
-    
+
     logger.debug(f"Updated setup {setup.setup_id} ({setup.asset.ticker})")
     return "updated"
 
@@ -565,21 +597,25 @@ def expire_old_setups(config: dict) -> int:
     """Mark setups as expired if they are older than expiry_days
     and still in pending/pending_review state.
     Returns count of expired setups.
-    
+
     Uses per-document updates to record accurate old_status in history.
     """
     from datetime import timedelta
- 
+
     collection = get_collection(config)
     expiry_days = config["storage"].get("setup_expiry_days", 30)
     now = utc_now()
     cutoff = now - timedelta(days=expiry_days)
 
     # Find stale pending/pending_review setups
-    stale_setups = collection.find({
-        "status": {"$in": [SetupStatus.PENDING.value, SetupStatus.PENDING_REVIEW.value]},
-        "extracted_at": {"$lt": cutoff},
-    })
+    stale_setups = collection.find(
+        {
+            "status": {
+                "$in": [SetupStatus.PENDING.value, SetupStatus.PENDING_REVIEW.value]
+            },
+            "extracted_at": {"$lt": cutoff},
+        }
+    )
 
     count = 0
     for doc in stale_setups:
@@ -599,7 +635,7 @@ def expire_old_setups(config: dict) -> int:
                     "updated_at": now,
                 },
                 "$push": {"status_history": history_entry},
-            }
+            },
         )
         count += 1
 
@@ -612,7 +648,7 @@ def skip_out_of_scope_pending_setups(config: dict) -> int:
     """Mark pending/pending_review setups outside the configured trade scope as skipped.
     This keeps older runs aligned with the current asset focus without touching
     already-triggered lifecycle states.
-    
+
     Uses per-document updates to record accurate old_status in history.
     """
     allowed_tickers = sorted(get_allowed_trade_tickers(config))
@@ -621,12 +657,16 @@ def skip_out_of_scope_pending_setups(config: dict) -> int:
 
     collection = get_collection(config)
     now = utc_now()
-    
+
     # Find out-of-scope pending/pending_review setups
-    out_of_scope = collection.find({
-        "status": {"$in": [SetupStatus.PENDING.value, SetupStatus.PENDING_REVIEW.value]},
-        "asset.ticker": {"$nin": allowed_tickers},
-    })
+    out_of_scope = collection.find(
+        {
+            "status": {
+                "$in": [SetupStatus.PENDING.value, SetupStatus.PENDING_REVIEW.value]
+            },
+            "asset.ticker": {"$nin": allowed_tickers},
+        }
+    )
 
     count = 0
     for doc in out_of_scope:
@@ -660,7 +700,7 @@ def skip_out_of_scope_pending_setups(config: dict) -> int:
                         ),
                     }
                 },
-            }
+            },
         )
         count += 1
 
@@ -679,25 +719,24 @@ def get_pending_setups(config: dict, min_confidence: int = 2) -> list[dict]:
     sort_spec = build_sort_order()
     docs = collection.find(query).sort(sort_spec[0][0], sort_spec[0][1])
 
-    return [
-        {k: v for k, v in doc.items() if k != "_id"}
-        for doc in docs
-    ]
+    return [{k: v for k, v in doc.items() if k != "_id"} for doc in docs]
 
 
 def get_stats(config: dict) -> dict:
     """Quick summary of what's in the trade_setups collection."""
     collection = get_collection(config)
-    pipeline = [
-        {"$group": {"_id": "$status", "count": {"$sum": 1}}}
-    ]
+    pipeline = [{"$group": {"_id": "$status", "count": {"$sum": 1}}}]
     by_status = {doc["_id"]: doc["count"] for doc in collection.aggregate(pipeline)}
-    
-    top_tickers = list(collection.aggregate([
-        {"$group": {"_id": "$asset.ticker", "count": {"$sum": 1}}},
-        {"$sort": {"count": -1}},
-        {"$limit": 10},
-    ]))
+
+    top_tickers = list(
+        collection.aggregate(
+            [
+                {"$group": {"_id": "$asset.ticker", "count": {"$sum": 1}}},
+                {"$sort": {"count": -1}},
+                {"$limit": 10},
+            ]
+        )
+    )
 
     return {
         "total": collection.count_documents({}),

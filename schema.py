@@ -157,6 +157,7 @@ class TradeSetup(BaseModel):
     setup_id is deterministic — same video + same setup = same ID.
     This guarantees safe re-runs and upserts.
     """
+
     setup_id: str = Field(default="")
 
     source: SourceInfo
@@ -271,8 +272,7 @@ class TradeSetup(BaseModel):
             self.entry.zone_low is not None and self.entry.zone_high is not None
         )
         has_condition = (
-            len(self.trigger_conditions) > 0 or
-            len(self.invalidation_conditions) > 0
+            len(self.trigger_conditions) > 0 or len(self.invalidation_conditions) > 0
         )
         blocked_statuses = {
             SetupStatus.SKIPPED,
@@ -284,12 +284,12 @@ class TradeSetup(BaseModel):
         conditional_setup = str(self.setup_type).lower() == "conditional"
         effective_require_entry = require_entry and not conditional_setup
         return (
-            self.status not in blocked_statuses and
-            self.direction != Direction.WATCH and
-            (has_entry or not effective_require_entry) and
-            (has_condition or not require_condition) and
-            self.quality_gate_passed and
-            self.confidence >= min_confidence
+            self.status not in blocked_statuses
+            and self.direction != Direction.WATCH
+            and (has_entry or not effective_require_entry)
+            and (has_condition or not require_condition)
+            and self.quality_gate_passed
+            and self.confidence >= min_confidence
         )
 
     def to_engine_dict(self) -> dict:
@@ -314,6 +314,7 @@ class TradeSetup(BaseModel):
 
 class ExtractionResult(BaseModel):
     """Wraps all setups from a single video analysis."""
+
     video_id: str
     video_title: str
     channel_title: str

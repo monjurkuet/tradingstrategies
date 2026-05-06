@@ -14,12 +14,17 @@ class ParsingTests(unittest.TestCase):
 
     def test_extract_json_text_accepts_fenced_json(self) -> None:
         raw = '```json\n{"setups": [], "extraction_notes": "ok"}\n```'
-        self.assertEqual(_extract_json_text(raw), '{"setups": [], "extraction_notes": "ok"}')
+        self.assertEqual(
+            _extract_json_text(raw), '{"setups": [], "extraction_notes": "ok"}'
+        )
 
     def test_extract_json_text_finds_json_inside_noise(self) -> None:
         raw = 'Here is the result:\n{"setups": []}\nThanks.'
         self.assertEqual(_extract_json_text(raw), '{"setups": []}')
-    def test_build_trade_setup_parses_decimal_k_notation_and_sorts_entry_zone(self) -> None:
+
+    def test_build_trade_setup_parses_decimal_k_notation_and_sorts_entry_zone(
+        self,
+    ) -> None:
         source = SourceInfo(
             video_id="video-123",
             video_title="Demo Video",

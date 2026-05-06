@@ -1,6 +1,34 @@
 __pycache__/
-tests/__pycache__/
 *.py[cod]
+*.pyo
 
+# Virtual environments
+.venv/
+venv/
+
+# Environment / secrets
 .env
+.env.local
+.env.*.local
+
+# Output
 output/
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Tool caches
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Hermes planning (ephemeral)
+.hermes/plans/

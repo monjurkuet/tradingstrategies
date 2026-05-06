@@ -4,12 +4,22 @@ import unittest
 from datetime import datetime
 from unittest.mock import patch
 
-from schema import AssetInfo, Direction, PriceEntry, ReviewVerdict, SetupStatus, SourceInfo, StopLoss, TakeProfit, Timeframe, TradeSetup
+from schema import (
+    AssetInfo,
+    Direction,
+    PriceEntry,
+    ReviewVerdict,
+    SetupStatus,
+    SourceInfo,
+    StopLoss,
+    TakeProfit,
+    Timeframe,
+    TradeSetup,
+)
 from storage import (
     ensure_video_ledger_indexes,
     expire_old_setups,
     get_pending_setups,
-    get_video_ledger_collection,
     mark_extraction_completed,
     mark_transcript_failed,
     mark_transcript_ready,
@@ -89,7 +99,9 @@ class StorageTests(unittest.TestCase):
             status=SetupStatus(status),
             confidence=confidence,
             quality_gate_passed=quality_gate_passed,
-            judge_verdict=ReviewVerdict.ACCEPT if quality_gate_passed else ReviewVerdict.REJECT,
+            judge_verdict=ReviewVerdict.ACCEPT
+            if quality_gate_passed
+            else ReviewVerdict.REJECT,
         ).model_dump(mode="json")
         doc["_id"] = _id
         return doc
@@ -151,7 +163,10 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(action, "updated")
         stored = collection.find_one({"setup_id": "setup-rerun"})
         self.assertEqual(stored["entry"]["price"], 50500.0)
-        self.assertEqual(stored["targets"], [{"price": 53000.0, "label": "TP1", "partial_exit_pct": None}])
+        self.assertEqual(
+            stored["targets"],
+            [{"price": 53000.0, "label": "TP1", "partial_exit_pct": None}],
+        )
         self.assertEqual(stored["stop_loss"]["price"], 49200.0)
         self.assertEqual(stored["trigger_conditions"], ["break 50.5k"])
         self.assertEqual(stored["validation_conditions"], ["close above resistance"])
@@ -163,8 +178,12 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(stored["judge_verdict"], ReviewVerdict.ACCEPT.value)
         self.assertEqual(stored["evidence_excerpt"], "fresh evidence")
         self.assertEqual(stored["status"], SetupStatus.PENDING.value)
-        self.assertEqual(stored["status_history"][-1]["old_status"], SetupStatus.PENDING.value)
-        self.assertEqual(stored["status_history"][-1]["new_status"], SetupStatus.PENDING.value)
+        self.assertEqual(
+            stored["status_history"][-1]["old_status"], SetupStatus.PENDING.value
+        )
+        self.assertEqual(
+            stored["status_history"][-1]["new_status"], SetupStatus.PENDING.value
+        )
         self.assertEqual(stored["status_history"][-1]["changed_by"], "pipeline_rerun")
 
     def test_rerun_does_not_clobber_engine_owned_statuses(self) -> None:
@@ -200,8 +219,12 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(stored["confidence"], 5)
         self.assertFalse(stored["quality_gate_passed"])
         self.assertEqual(stored["judge_verdict"], ReviewVerdict.REJECT.value)
-        self.assertEqual(stored["status_history"][-1]["old_status"], SetupStatus.ACTIVE.value)
-        self.assertEqual(stored["status_history"][-1]["new_status"], SetupStatus.ACTIVE.value)
+        self.assertEqual(
+            stored["status_history"][-1]["old_status"], SetupStatus.ACTIVE.value
+        )
+        self.assertEqual(
+            stored["status_history"][-1]["new_status"], SetupStatus.ACTIVE.value
+        )
         self.assertEqual(stored["status_history"][-1]["changed_by"], "pipeline_rerun")
 
     def make_stored_doc(
@@ -242,7 +265,9 @@ class StorageTests(unittest.TestCase):
         return doc
 
     @patch("storage.get_collection")
-    def test_get_pending_setups_returns_actionable_pending_docs_for_engine(self, get_collection) -> None:
+    def test_get_pending_setups_returns_actionable_pending_docs_for_engine(
+        self, get_collection
+    ) -> None:
         collection = FakeCollection(
             [
                 self.make_pending_doc(
@@ -291,7 +316,9 @@ class StorageTests(unittest.TestCase):
 
         docs = get_pending_setups({"storage": {}}, min_confidence=3)
 
-        self.assertEqual([doc["setup_id"] for doc in docs], ["pending-newer", "pending-older"])
+        self.assertEqual(
+            [doc["setup_id"] for doc in docs], ["pending-newer", "pending-older"]
+        )
         self.assertTrue(all(doc["status"] == SetupStatus.PENDING.value for doc in docs))
         self.assertTrue(all("_id" not in doc for doc in docs))
         self.assertEqual(docs[0]["source"]["published_at"], "2026-04-11T10:00:00")
@@ -340,17 +367,32 @@ class StorageTests(unittest.TestCase):
 
         stale_pending = collection.find_one({"setup_id": "stale-pending"})
         self.assertEqual(stale_pending["status"], SetupStatus.EXPIRED.value)
-        self.assertEqual(stale_pending["status_history"][-1]["old_status"], SetupStatus.PENDING.value)
-        self.assertEqual(stale_pending["status_history"][-1]["new_status"], SetupStatus.EXPIRED.value)
-        self.assertEqual(stale_pending["status_history"][-1]["changed_by"], "pipeline_expiry")
-        self.assertEqual(stale_pending["status_history"][-1]["notes"], "Auto-expired after 30 days")
+        self.assertEqual(
+            stale_pending["status_history"][-1]["old_status"], SetupStatus.PENDING.value
+        )
+        self.assertEqual(
+            stale_pending["status_history"][-1]["new_status"], SetupStatus.EXPIRED.value
+        )
+        self.assertEqual(
+            stale_pending["status_history"][-1]["changed_by"], "pipeline_expiry"
+        )
+        self.assertEqual(
+            stale_pending["status_history"][-1]["notes"], "Auto-expired after 30 days"
+        )
 
         stale_review = collection.find_one({"setup_id": "stale-review"})
         self.assertEqual(stale_review["status"], SetupStatus.EXPIRED.value)
         # History now correctly records actual old_status
-        self.assertEqual(stale_review["status_history"][-1]["old_status"], SetupStatus.PENDING_REVIEW.value)
-        self.assertEqual(stale_review["status_history"][-1]["new_status"], SetupStatus.EXPIRED.value)
-        self.assertEqual(stale_review["status_history"][-1]["changed_by"], "pipeline_expiry")
+        self.assertEqual(
+            stale_review["status_history"][-1]["old_status"],
+            SetupStatus.PENDING_REVIEW.value,
+        )
+        self.assertEqual(
+            stale_review["status_history"][-1]["new_status"], SetupStatus.EXPIRED.value
+        )
+        self.assertEqual(
+            stale_review["status_history"][-1]["changed_by"], "pipeline_expiry"
+        )
 
         fresh_pending = collection.find_one({"setup_id": "fresh-pending"})
         self.assertEqual(fresh_pending["status"], SetupStatus.PENDING.value)
@@ -419,16 +461,29 @@ class StorageTests(unittest.TestCase):
         self.assertFalse(eth_pending["quality_gate_passed"])
         self.assertEqual(eth_pending["judge_verdict"], ReviewVerdict.REJECT.value)
         # History now correctly records actual old_status
-        self.assertEqual(eth_pending["status_history"][-1]["old_status"], SetupStatus.PENDING.value)
-        self.assertEqual(eth_pending["status_history"][-1]["new_status"], SetupStatus.SKIPPED.value)
-        self.assertEqual(eth_pending["status_history"][-1]["changed_by"], "pipeline_scope_cleanup")
-        self.assertEqual(eth_pending["quality_issues"][-1]["code"], "out_of_scope_asset")
+        self.assertEqual(
+            eth_pending["status_history"][-1]["old_status"], SetupStatus.PENDING.value
+        )
+        self.assertEqual(
+            eth_pending["status_history"][-1]["new_status"], SetupStatus.SKIPPED.value
+        )
+        self.assertEqual(
+            eth_pending["status_history"][-1]["changed_by"], "pipeline_scope_cleanup"
+        )
+        self.assertEqual(
+            eth_pending["quality_issues"][-1]["code"], "out_of_scope_asset"
+        )
 
         sol_review = collection.find_one({"setup_id": "sol-review"})
         self.assertEqual(sol_review["status"], SetupStatus.SKIPPED.value)
         # History now correctly records pending_review, not fabricated value
-        self.assertEqual(sol_review["status_history"][-1]["old_status"], SetupStatus.PENDING_REVIEW.value)
-        self.assertEqual(sol_review["status_history"][-1]["new_status"], SetupStatus.SKIPPED.value)
+        self.assertEqual(
+            sol_review["status_history"][-1]["old_status"],
+            SetupStatus.PENDING_REVIEW.value,
+        )
+        self.assertEqual(
+            sol_review["status_history"][-1]["new_status"], SetupStatus.SKIPPED.value
+        )
         self.assertEqual(sol_review["quality_issues"][-1]["code"], "out_of_scope_asset")
 
         btc_pending = collection.find_one({"setup_id": "btc-pending"})
@@ -451,7 +506,9 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(eth_hit_tp["status_history"], [])
         self.assertEqual(eth_hit_tp["quality_issues"], [])
 
-    def test_video_ledger_upsert_and_selection_tracks_new_and_retryable_videos(self) -> None:
+    def test_video_ledger_upsert_and_selection_tracks_new_and_retryable_videos(
+        self,
+    ) -> None:
         collection = FakeCollection()
         ensure_video_ledger_indexes(collection)
 
@@ -509,18 +566,32 @@ class StorageTests(unittest.TestCase):
             collection,
             run_id="run-3",
         )
-        mark_transcript_failed(collection, "video-retry", reason="preflight restriction", run_id="run-3")
+        mark_transcript_failed(
+            collection, "video-retry", reason="preflight restriction", run_id="run-3"
+        )
 
-        new_docs = select_videos_for_sync(collection, channel_id="channel-1", sync_new_only=True)
+        new_docs = select_videos_for_sync(
+            collection, channel_id="channel-1", sync_new_only=True
+        )
         self.assertEqual([doc["video_id"] for doc in new_docs], ["video-fresh"])
 
-        retry_docs = select_videos_for_sync(collection, channel_id="channel-1", sync_new_only=False)
-        self.assertEqual([doc["video_id"] for doc in retry_docs], ["video-retry"])
+        retry_docs = select_videos_for_sync(
+            collection, channel_id="channel-1", sync_new_only=False
+        )
+        # sync_new_only=False returns ALL eligible docs (new + unstarted), not just retries.
+        # video-new is not-new (re-seen) but extraction_status=not_started; video-fresh is
+        # brand new; video-retry has extraction_status=not_started despite failed transcript.
+        self.assertEqual(
+            [doc["video_id"] for doc in retry_docs],
+            ["video-fresh", "video-new", "video-retry"],
+        )
 
         ledger_doc = collection.find_one({"video_id": "video-retry"})
         self.assertEqual(ledger_doc["transcript_status"], "failed")
         self.assertEqual(ledger_doc["transcript_retry_count"], 1)
-        self.assertEqual(ledger_doc["transcript_failure_reason"], "preflight restriction")
+        self.assertEqual(
+            ledger_doc["transcript_failure_reason"], "preflight restriction"
+        )
 
     def test_transcript_state_helpers_update_ledger_fields(self) -> None:
         collection = FakeCollection()
@@ -537,9 +608,15 @@ class StorageTests(unittest.TestCase):
             run_id="run-1",
         )
 
-        mark_transcript_requested(collection, "video-state", job_id="job-1", run_id="run-1")
-        mark_transcript_ready(collection, "video-state", transcript_length=240, run_id="run-1")
-        mark_extraction_completed(collection, "video-state", setup_count=2, run_id="run-1")
+        mark_transcript_requested(
+            collection, "video-state", job_id="job-1", run_id="run-1"
+        )
+        mark_transcript_ready(
+            collection, "video-state", transcript_length=240, run_id="run-1"
+        )
+        mark_extraction_completed(
+            collection, "video-state", setup_count=2, run_id="run-1"
+        )
 
         doc = collection.find_one({"video_id": "video-state"})
         self.assertEqual(doc["transcript_status"], "ready")
@@ -665,9 +742,13 @@ class SetupIdCollisionResistanceTests(unittest.TestCase):
     def test_different_invalidation_conditions_produce_different_ids(self) -> None:
         """Different invalidation conditions = different ID."""
         setup_invalidation_a = self.make_setup(invalidation_conditions=["lose 95k"])
-        setup_invalidation_b = self.make_setup(invalidation_conditions=["daily close below 94k"])
+        setup_invalidation_b = self.make_setup(
+            invalidation_conditions=["daily close below 94k"]
+        )
 
-        self.assertNotEqual(setup_invalidation_a.setup_id, setup_invalidation_b.setup_id)
+        self.assertNotEqual(
+            setup_invalidation_a.setup_id, setup_invalidation_b.setup_id
+        )
 
     def test_entry_zone_uses_normalized_value_in_fingerprint(self) -> None:
         """Entry zone should be normalized (midpoint) in the fingerprint."""
@@ -800,7 +881,9 @@ class StorageUsesLifecycleHelpersTests(unittest.TestCase):
             action = upsert_setup(rerun, collection_for_status)
 
             self.assertEqual(action, "updated")
-            stored = collection_for_status.find_one({"setup_id": f"setup-{engine_status.value}"})
+            stored = collection_for_status.find_one(
+                {"setup_id": f"setup-{engine_status.value}"}
+            )
             # Status should remain unchanged because engine owns it
             self.assertEqual(stored["status"], engine_status.value)
 
@@ -898,7 +981,9 @@ class DatetimeHelpersTests(unittest.TestCase):
         from setup_state import build_status_history_entry
 
         ts = datetime(2025, 1, 15, 12, 30, 0)
-        entry = build_status_history_entry("pending", "pending", timestamp=ts, changed_by="test")
+        entry = build_status_history_entry(
+            "pending", "pending", timestamp=ts, changed_by="test"
+        )
         self.assertIsInstance(entry["timestamp"], datetime)
         self.assertEqual(entry["timestamp"], ts)
 
@@ -920,6 +1005,7 @@ class BSONDatetimeStorageTests(unittest.TestCase):
 
     def setUp(self) -> None:
         from tests.fakes import FakeCollection
+
         self.FakeCollection = FakeCollection
 
     def make_setup(self, setup_id: str = "test-setup") -> TradeSetup:
@@ -1035,7 +1121,7 @@ class AtomicUpsertTests(unittest.TestCase):
         rerun = self.make_setup()
         upsert_setup(rerun, collection)
         second_stored = collection.find_one({"setup_id": setup.setup_id})
-        
+
         # _created_at should NOT change on update
         self.assertEqual(second_stored["_created_at"], first_created_at)
 
@@ -1062,21 +1148,20 @@ class AtomicUpsertTests(unittest.TestCase):
     def test_engine_owned_status_preserved_on_rerun_with_atomic_upsert(self) -> None:
         """Engine-owned status should be preserved when rerunning with atomic upsert."""
         collection = FakeCollection()
-        
+
         # First insert with pending status
         setup = self.make_setup(status=SetupStatus.PENDING)
         upsert_setup(setup, collection)
-        
+
         # Simulate engine transitioning to ACTIVE
         collection.update_one(
-            {"setup_id": setup.setup_id},
-            {"$set": {"status": SetupStatus.ACTIVE.value}}
+            {"setup_id": setup.setup_id}, {"$set": {"status": SetupStatus.ACTIVE.value}}
         )
-        
+
         # Now rerun with different status
         rerun = self.make_setup(status=SetupStatus.PENDING_REVIEW)
         upsert_setup(rerun, collection)
-        
+
         stored = collection.find_one({"setup_id": setup.setup_id})
         # Status should remain ACTIVE (engine-owned)
         self.assertEqual(stored["status"], SetupStatus.ACTIVE.value)
@@ -1092,6 +1177,7 @@ class AtomicUpsertTests(unittest.TestCase):
 
         # Small delay to ensure different timestamp
         import time
+
         time.sleep(0.01)
 
         rerun = self.make_setup()

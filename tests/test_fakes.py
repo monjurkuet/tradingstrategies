@@ -65,7 +65,9 @@ class FakeCollectionTests(unittest.TestCase):
     def test_find_count_and_cursor_helpers_cover_router_queries(self) -> None:
         collection = self.make_collection()
 
-        self.assertEqual(collection.find_one({"setup_id": "btc-pending"})["status"], "pending")
+        self.assertEqual(
+            collection.find_one({"setup_id": "btc-pending"})["status"], "pending"
+        )
         self.assertIsNone(collection.find_one({"setup_id": "missing"}))
 
         docs = list(
@@ -77,7 +79,9 @@ class FakeCollectionTests(unittest.TestCase):
 
         self.assertEqual([doc["setup_id"] for doc in docs], ["btc-pending"])
         self.assertEqual(
-            collection.count_documents({"status": {"$in": ["pending", "pending_review"]}}),
+            collection.count_documents(
+                {"status": {"$in": ["pending", "pending_review"]}}
+            ),
             2,
         )
 
@@ -148,16 +152,18 @@ class FakeCollectionTests(unittest.TestCase):
         self.assertEqual(len(eth_doc["quality_issues"]), 1)
 
         collection.create_index([("setup_id", 1)], unique=True)
-        self.assertEqual(collection.created_indexes, [{"keys": [("setup_id", 1)], "unique": True}])
+        self.assertEqual(
+            collection.created_indexes, [{"keys": [("setup_id", 1)], "unique": True}]
+        )
 
     def test_aggregate_supports_current_stats_pipelines(self) -> None:
         collection = self.make_collection()
 
         by_status = {
             row["_id"]: row["count"]
-            for row in collection.aggregate([
-                {"$group": {"_id": "$status", "count": {"$sum": 1}}}
-            ])
+            for row in collection.aggregate(
+                [{"$group": {"_id": "$status", "count": {"$sum": 1}}}]
+            )
         }
         self.assertEqual(by_status, {"pending": 1, "pending_review": 1, "active": 1})
 

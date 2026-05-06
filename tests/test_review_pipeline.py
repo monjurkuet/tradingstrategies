@@ -38,11 +38,23 @@ class ReviewPipelineTests(unittest.TestCase):
                 "verdict": "accept",
                 "overall_score": 0.98,
                 "assessments": [
-                    {"criterion": "evidence_alignment", "score": 0.4, "rationale": "Weak evidence."},
-                    {"criterion": "commentary_vs_setup", "score": 0.95, "rationale": ""},
+                    {
+                        "criterion": "evidence_alignment",
+                        "score": 0.4,
+                        "rationale": "Weak evidence.",
+                    },
+                    {
+                        "criterion": "commentary_vs_setup",
+                        "score": 0.95,
+                        "rationale": "",
+                    },
                     {"criterion": "trade_structure", "score": 0.95, "rationale": ""},
                     {"criterion": "price_plausibility", "score": 0.95, "rationale": ""},
-                    {"criterion": "actionability_completeness", "score": 0.95, "rationale": ""},
+                    {
+                        "criterion": "actionability_completeness",
+                        "score": 0.95,
+                        "rationale": "",
+                    },
                 ],
             },
             {"setup_accept_threshold": 0.85, "setup_reject_threshold": 0.65},
@@ -50,17 +62,27 @@ class ReviewPipelineTests(unittest.TestCase):
 
         self.assertEqual(verdict, ReviewVerdict.REJECT)
 
-    def test_effective_judge_verdict_hard_rejects_low_actionability_completeness(self) -> None:
+    def test_effective_judge_verdict_hard_rejects_low_actionability_completeness(
+        self,
+    ) -> None:
         verdict = effective_judge_verdict(
             {
                 "verdict": "accept",
                 "overall_score": 0.98,
                 "assessments": [
                     {"criterion": "evidence_alignment", "score": 0.95, "rationale": ""},
-                    {"criterion": "commentary_vs_setup", "score": 0.95, "rationale": ""},
+                    {
+                        "criterion": "commentary_vs_setup",
+                        "score": 0.95,
+                        "rationale": "",
+                    },
                     {"criterion": "trade_structure", "score": 0.95, "rationale": ""},
                     {"criterion": "price_plausibility", "score": 0.95, "rationale": ""},
-                    {"criterion": "actionability_completeness", "score": 0.6, "rationale": ""},
+                    {
+                        "criterion": "actionability_completeness",
+                        "score": 0.6,
+                        "rationale": "",
+                    },
                 ],
             },
             {
@@ -82,7 +104,11 @@ class ReviewPipelineTests(unittest.TestCase):
                     {"criterion": "commentary_vs_setup", "score": 0.8, "rationale": ""},
                     {"criterion": "trade_structure", "score": 0.8, "rationale": ""},
                     {"criterion": "price_plausibility", "score": 0.9, "rationale": ""},
-                    {"criterion": "actionability_completeness", "score": 0.75, "rationale": ""},
+                    {
+                        "criterion": "actionability_completeness",
+                        "score": 0.75,
+                        "rationale": "",
+                    },
                 ],
             },
             {"setup_accept_threshold": 0.85, "setup_reject_threshold": 0.65},
@@ -90,7 +116,9 @@ class ReviewPipelineTests(unittest.TestCase):
 
         self.assertEqual(verdict, ReviewVerdict.REVISE)
 
-    def test_effective_judge_verdict_accepts_conditional_setup_without_entry(self) -> None:
+    def test_effective_judge_verdict_accepts_conditional_setup_without_entry(
+        self,
+    ) -> None:
         verdict = effective_judge_verdict(
             {
                 "verdict": "accept",
@@ -98,10 +126,18 @@ class ReviewPipelineTests(unittest.TestCase):
                 "overall_score": 0.9,
                 "assessments": [
                     {"criterion": "evidence_alignment", "score": 0.92, "rationale": ""},
-                    {"criterion": "commentary_vs_setup", "score": 0.91, "rationale": ""},
+                    {
+                        "criterion": "commentary_vs_setup",
+                        "score": 0.91,
+                        "rationale": "",
+                    },
                     {"criterion": "trade_structure", "score": 0.88, "rationale": ""},
                     {"criterion": "price_plausibility", "score": 0.95, "rationale": ""},
-                    {"criterion": "actionability_completeness", "score": 0.1, "rationale": ""},
+                    {
+                        "criterion": "actionability_completeness",
+                        "score": 0.1,
+                        "rationale": "",
+                    },
                 ],
             },
             {
@@ -117,8 +153,12 @@ class ReviewPipelineTests(unittest.TestCase):
         """Test that accepted reviews transition status from PENDING_REVIEW to PENDING."""
         from analyze_transcript import parse_llm_response
         from tests.test_analysis_flow import (
-            make_config, make_source, make_setup, make_response,
-            make_judge_response, make_llm_bundle,
+            make_config,
+            make_source,
+            make_setup,
+            make_response,
+            make_judge_response,
+            make_llm_bundle,
         )
 
         config = make_config()
@@ -143,15 +183,23 @@ class ReviewPipelineTests(unittest.TestCase):
         self.assertEqual(setup.status, CanonicalSetupStatus.PENDING)
         # Status history should have an entry for the transition
         self.assertEqual(len(setup.status_history), 1)
-        self.assertEqual(setup.status_history[0].old_status, CanonicalSetupStatus.PENDING_REVIEW)
-        self.assertEqual(setup.status_history[0].new_status, CanonicalSetupStatus.PENDING)
+        self.assertEqual(
+            setup.status_history[0].old_status, CanonicalSetupStatus.PENDING_REVIEW
+        )
+        self.assertEqual(
+            setup.status_history[0].new_status, CanonicalSetupStatus.PENDING
+        )
 
     def test_review_accepts_conditional_setup_and_marks_pending(self) -> None:
         """Conditional setups accepted by review should transition to PENDING and keep conditional type."""
         from analyze_transcript import parse_llm_response
         from tests.test_analysis_flow import (
-            make_config, make_source, make_setup, make_response,
-            make_judge_response, make_llm_bundle,
+            make_config,
+            make_source,
+            make_setup,
+            make_response,
+            make_judge_response,
+            make_llm_bundle,
         )
 
         config = make_config()
@@ -191,8 +239,12 @@ class ReviewPipelineTests(unittest.TestCase):
         """Test that rejected reviews transition status to SKIPPED with history entry."""
         from analyze_transcript import parse_llm_response
         from tests.test_analysis_flow import (
-            make_config, make_source, make_setup, make_response,
-            make_judge_response, make_llm_bundle,
+            make_config,
+            make_source,
+            make_setup,
+            make_response,
+            make_judge_response,
+            make_llm_bundle,
         )
 
         config = make_config()
@@ -217,8 +269,12 @@ class ReviewPipelineTests(unittest.TestCase):
         self.assertEqual(setup.status, CanonicalSetupStatus.SKIPPED)
         # Status history should have an entry for the transition
         self.assertEqual(len(setup.status_history), 1)
-        self.assertEqual(setup.status_history[0].old_status, CanonicalSetupStatus.PENDING_REVIEW)
-        self.assertEqual(setup.status_history[0].new_status, CanonicalSetupStatus.SKIPPED)
+        self.assertEqual(
+            setup.status_history[0].old_status, CanonicalSetupStatus.PENDING_REVIEW
+        )
+        self.assertEqual(
+            setup.status_history[0].new_status, CanonicalSetupStatus.SKIPPED
+        )
         # Verify judge_verdict is REJECT
         self.assertEqual(setup.judge_verdict, ReviewVerdict.REJECT)
 
@@ -226,7 +282,10 @@ class ReviewPipelineTests(unittest.TestCase):
         """Test that unavailable reviews transition status to SKIPPED with history entry."""
         from analyze_transcript import parse_llm_response
         from tests.test_analysis_flow import (
-            make_config, make_source, make_setup, make_response,
+            make_config,
+            make_source,
+            make_setup,
+            make_response,
             make_llm_bundle,
         )
 
@@ -250,8 +309,12 @@ class ReviewPipelineTests(unittest.TestCase):
         self.assertEqual(setup.status, CanonicalSetupStatus.SKIPPED)
         # Status history should have an entry for the transition
         self.assertEqual(len(setup.status_history), 1)
-        self.assertEqual(setup.status_history[0].old_status, CanonicalSetupStatus.PENDING_REVIEW)
-        self.assertEqual(setup.status_history[0].new_status, CanonicalSetupStatus.SKIPPED)
+        self.assertEqual(
+            setup.status_history[0].old_status, CanonicalSetupStatus.PENDING_REVIEW
+        )
+        self.assertEqual(
+            setup.status_history[0].new_status, CanonicalSetupStatus.SKIPPED
+        )
         # Verify judge_verdict is UNAVAILABLE
         self.assertEqual(setup.judge_verdict, ReviewVerdict.UNAVAILABLE)
 
@@ -259,8 +322,13 @@ class ReviewPipelineTests(unittest.TestCase):
         """Test that video reconciler drops transition status to SKIPPED with history entry."""
         from analyze_transcript import parse_llm_response
         from tests.test_analysis_flow import (
-            make_config, make_source, make_setup, make_response,
-            make_judge_response, make_llm_bundle, make_reconciler_response,
+            make_config,
+            make_source,
+            make_setup,
+            make_response,
+            make_judge_response,
+            make_llm_bundle,
+            make_reconciler_response,
         )
         from setup_parser import build_trade_setup
 
@@ -279,8 +347,16 @@ class ReviewPipelineTests(unittest.TestCase):
             ],
             arbiter_responses=[
                 make_reconciler_response(
-                    {"setup_id": first_setup_id, "action": "keep", "reason": "Primary mention"},
-                    {"setup_id": second_setup_id, "action": "drop", "reason": "Duplicate mention"},
+                    {
+                        "setup_id": first_setup_id,
+                        "action": "keep",
+                        "reason": "Primary mention",
+                    },
+                    {
+                        "setup_id": second_setup_id,
+                        "action": "drop",
+                        "reason": "Duplicate mention",
+                    },
                 )
             ],
         )

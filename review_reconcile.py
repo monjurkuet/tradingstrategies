@@ -17,7 +17,11 @@ from llm_utils import LLMResponseError, parse_json_object, get_role_max_tokens
 from prompts import build_video_reconciler_prompt
 from dedup import consolidate_setups
 from review_contracts import make_trace_entry
-from review_service import mark_review_unavailable, drop_after_reconciliation, build_setup_payload
+from review_service import (
+    mark_review_unavailable,
+    drop_after_reconciliation,
+    build_setup_payload,
+)
 from schema import ExtractionMetrics, SetupStatus, SourceInfo, TradeSetup
 
 if TYPE_CHECKING:
@@ -34,7 +38,9 @@ def run_video_reconciler(
     metrics: ExtractionMetrics,
 ) -> list[TradeSetup]:
     """Run video-level reconciler to resolve multiple accepted setups."""
-    accepted = [s for s in setups if s.quality_gate_passed and s.status != SetupStatus.SKIPPED]
+    accepted = [
+        s for s in setups if s.quality_gate_passed and s.status != SetupStatus.SKIPPED
+    ]
     if len(accepted) <= 1:
         return deterministic_reconcile(setups, config, metrics)
 
@@ -42,7 +48,9 @@ def run_video_reconciler(
         "video_id": source.video_id,
         "video_title": source.video_title,
         "channel_title": source.channel_title,
-        "published_at": source.published_at.isoformat() if source.published_at else None,
+        "published_at": source.published_at.isoformat()
+        if source.published_at
+        else None,
     }
     review_payloads = [
         {
@@ -66,11 +74,15 @@ def run_video_reconciler(
     try:
         reconciler_payload = parse_json_object(reconciler_raw)
     except LLMResponseError as exc:
-        return fail_closed_reconciler(setups, metrics, f"video reconciler parse failure: {exc}")
+        return fail_closed_reconciler(
+            setups, metrics, f"video reconciler parse failure: {exc}"
+        )
 
     decisions = reconciler_payload.get("decisions", [])
     if not isinstance(decisions, list):
-        return fail_closed_reconciler(setups, metrics, "video reconciler returned invalid decisions")
+        return fail_closed_reconciler(
+            setups, metrics, "video reconciler returned invalid decisions"
+        )
 
     by_id = {s.setup_id: s for s in accepted}
     decided_ids: set[str] = set()
@@ -83,7 +95,9 @@ def run_video_reconciler(
         decided_ids.add(setup_id)
         action = str(decision.get("action", "")).lower()
         setup = by_id[setup_id]
-        setup.review_trace.append(make_trace_entry("video_reconciler", llm_clients["arbiter"].model, decision))
+        setup.review_trace.append(
+            make_trace_entry("video_reconciler", llm_clients["arbiter"].model, decision)
+        )
         if action == "drop":
             metrics.video_reconciler_drop_count += 1
             drop_after_reconciliation(
@@ -110,23 +124,36 @@ def deterministic_reconcile(
     metrics: ExtractionMetrics,
 ) -> list[TradeSetup]:
     """Run deterministic reconciliation (dedup) on accepted setups."""
-    accepted = [s for s in setups if s.quality_gate_passed and s.status != SetupStatus.SKIPPED]
-    other = [s for s in setups if not (s.quality_gate_passed and s.status != SetupStatus.SKIPPED)]
+    accepted = [
+        s for s in setups if s.quality_gate_passed and s.status != SetupStatus.SKIPPED
+    ]
+    other = [
+        s
+        for s in setups
+        if not (s.quality_gate_passed and s.status != SetupStatus.SKIPPED)
+    ]
     reconciled, deduplicated_count = consolidate_setups(accepted, config)
     metrics.deduplicated_setup_count += deduplicated_count
     return reconciled + other
 
 
-def apply_post_review_cap(setups: list[TradeSetup], config: dict, metrics: ExtractionMetrics) -> None:
+def apply_post_review_cap(
+    setups: list[TradeSetup], config: dict, metrics: ExtractionMetrics
+) -> None:
     """Apply max setups per video cap, dropping excess by score."""
     max_setups = int(config["extraction"].get("max_setups_per_video", 20))
-    accepted = [s for s in setups if s.quality_gate_passed and s.status != SetupStatus.SKIPPED]
+    accepted = [
+        s for s in setups if s.quality_gate_passed and s.status != SetupStatus.SKIPPED
+    ]
     if len(accepted) <= max_setups:
         return
 
     metrics.cap_triggered = True
     accepted.sort(
-        key=lambda s: (s.judge_score if s.judge_score is not None else -1.0, s.confidence),
+        key=lambda s: (
+            s.judge_score if s.judge_score is not None else -1.0,
+            s.confidence,
+        ),
         reverse=True,
     )
     for setup in accepted[max_setups:]:
@@ -137,7 +164,9 @@ def apply_post_review_cap(setups: list[TradeSetup], config: dict, metrics: Extra
         )
 
 
-def fail_closed_reconciler(setups: list[TradeSetup], metrics: ExtractionMetrics, reason: str) -> list[TradeSetup]:
+def fail_closed_reconciler(
+    setups: list[TradeSetup], metrics: ExtractionMetrics, reason: str
+) -> list[TradeSetup]:
     """Fail closed when video reconciler is unavailable."""
     for setup in setups:
         if setup.quality_gate_passed and setup.status != SetupStatus.SKIPPED:

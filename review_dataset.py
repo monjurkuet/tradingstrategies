@@ -29,7 +29,10 @@ BUCKET_DESCRIPTIONS = {
 }
 
 # Use shared price bounds from validation module
-PRICE_BOUNDS = {ticker: (bounds["min"], bounds["max"]) for ticker, bounds in DEFAULT_ASSET_PRICE_BOUNDS.items()}
+PRICE_BOUNDS = {
+    ticker: (bounds["min"], bounds["max"])
+    for ticker, bounds in DEFAULT_ASSET_PRICE_BOUNDS.items()
+}
 
 DUPLICATE_CODES = {
     "video_reconciler_dropped",
@@ -50,23 +53,39 @@ def load_exported_setups(path: str | Path) -> list[dict[str, Any]]:
         setups = payload
 
     if not isinstance(setups, list):
-        raise ValueError("Export payload must contain a top-level list or a 'setups' list")
+        raise ValueError(
+            "Export payload must contain a top-level list or a 'setups' list"
+        )
 
     return [setup for setup in setups if isinstance(setup, dict)]
 
 
 def classify_review_bucket(setup: dict[str, Any]) -> str:
     issue_codes = set(_quality_issue_codes(setup))
-    review_stages = {str(trace.get("stage", "")) for trace in setup.get("review_trace", []) if isinstance(trace, dict)}
+    review_stages = {
+        str(trace.get("stage", ""))
+        for trace in setup.get("review_trace", [])
+        if isinstance(trace, dict)
+    }
     judge_verdict = str(setup.get("judge_verdict", "")).lower()
     status = str(setup.get("status", "")).lower()
     has_review_metadata = any(
-        key in setup for key in ("quality_gate_passed", "judge_verdict", "judge_score", "judge_assessments")
+        key in setup
+        for key in (
+            "quality_gate_passed",
+            "judge_verdict",
+            "judge_score",
+            "judge_assessments",
+        )
     ) or bool(review_stages)
 
     if issue_codes & DUPLICATE_CODES:
         return "duplicate_merge"
-    if {"refiner", "refiner_output", "arbiter"} & review_stages or judge_verdict == "revise":
+    if {
+        "refiner",
+        "refiner_output",
+        "arbiter",
+    } & review_stages or judge_verdict == "revise":
         return "revise_case"
     if has_review_metadata:
         if (
@@ -103,7 +122,7 @@ def build_gold_review_set(
     targets = _allocate_bucket_targets(bucketed, sample_size)
     candidates: list[dict[str, Any]] = []
     for bucket in BUCKET_ORDER:
-        for setup in bucketed[bucket][:targets[bucket]]:
+        for setup in bucketed[bucket][: targets[bucket]]:
             candidates.append(_build_candidate_record(setup, bucket))
 
     return {
@@ -135,7 +154,9 @@ def review_priority(setup: dict[str, Any]) -> int:
     if str(setup.get("judge_verdict", "")).lower() == "unavailable":
         score += 20
     if {"refiner", "refiner_output", "arbiter"} & {
-        str(trace.get("stage", "")) for trace in setup.get("review_trace", []) if isinstance(trace, dict)
+        str(trace.get("stage", ""))
+        for trace in setup.get("review_trace", [])
+        if isinstance(trace, dict)
     }:
         score += 15
     if issue_codes & DUPLICATE_CODES:
@@ -149,9 +170,15 @@ def _allocate_bucket_targets(
     bucketed: dict[str, list[dict[str, Any]]],
     sample_size: int,
 ) -> dict[str, int]:
-    targets = {bucket: min(len(bucketed.get(bucket, [])), sample_size // len(BUCKET_ORDER)) for bucket in BUCKET_ORDER}
+    targets = {
+        bucket: min(len(bucketed.get(bucket, [])), sample_size // len(BUCKET_ORDER))
+        for bucket in BUCKET_ORDER
+    }
     assigned = sum(targets.values())
-    remaining = min(sample_size, sum(len(bucketed.get(bucket, [])) for bucket in BUCKET_ORDER)) - assigned
+    remaining = (
+        min(sample_size, sum(len(bucketed.get(bucket, [])) for bucket in BUCKET_ORDER))
+        - assigned
+    )
 
     while remaining > 0:
         progressed = False
@@ -178,8 +205,10 @@ def _build_candidate_record(setup: dict[str, Any], bucket: str) -> dict[str, Any
         "priority_score": review_priority(setup),
         "source": {
             "video_id": setup.get("source", {}).get("video_id"),
-            "video_title": setup.get("_video_title") or setup.get("source", {}).get("video_title"),
-            "channel_title": setup.get("_channel") or setup.get("source", {}).get("channel_title"),
+            "video_title": setup.get("_video_title")
+            or setup.get("source", {}).get("video_title"),
+            "channel_title": setup.get("_channel")
+            or setup.get("source", {}).get("channel_title"),
             "published_at": setup.get("source", {}).get("published_at"),
         },
         "current_system": {
@@ -235,7 +264,9 @@ def _looks_actionable_without_review(setup: dict[str, Any]) -> bool:
         isinstance(entry.get(field_name), (int, float))
         for field_name in ("price", "zone_low", "zone_high")
     )
-    has_conditions = bool(setup.get("trigger_conditions") or setup.get("invalidation_conditions"))
+    has_conditions = bool(
+        setup.get("trigger_conditions") or setup.get("invalidation_conditions")
+    )
     confidence = int(setup.get("confidence", 0) or 0)
     direction = str(setup.get("direction", "")).lower()
     return has_entry and has_conditions and confidence >= 4 and direction != "watch"
@@ -271,14 +302,25 @@ def _iter_prices(setup: dict[str, Any]):
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Build a stratified gold review set from an export JSON file.")
-    parser.add_argument("--input", required=True, help="Path to output/trade_setups.json or a compatible JSON export")
+    parser = argparse.ArgumentParser(
+        description="Build a stratified gold review set from an export JSON file."
+    )
+    parser.add_argument(
+        "--input",
+        required=True,
+        help="Path to output/trade_setups.json or a compatible JSON export",
+    )
     parser.add_argument(
         "--output",
         default="output/gold_review_set.json",
         help="Where to write the gold review set scaffold",
     )
-    parser.add_argument("--sample-size", type=int, default=80, help="Target number of candidates to include")
+    parser.add_argument(
+        "--sample-size",
+        type=int,
+        default=80,
+        help="Target number of candidates to include",
+    )
     return parser.parse_args()
 
 

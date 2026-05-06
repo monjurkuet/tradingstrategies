@@ -102,7 +102,9 @@ def apply_market_filter(
     if not market_config.enabled:
         return counts
 
-    client = client or BlockchainMarketClient(market_config.base_url, timeout=market_config.request_timeout)
+    client = client or BlockchainMarketClient(
+        market_config.base_url, timeout=market_config.request_timeout
+    )
 
     setups_by_symbol: dict[str, list[TradeSetup]] = {}
     for result in results:
@@ -120,7 +122,11 @@ def apply_market_filter(
     for symbol, setups in setups_by_symbol.items():
         try:
             snapshot = client.get_market(symbol)
-            start_time = min(to_bson_datetime(setup.source.published_at) for setup in setups if setup.source.published_at)
+            start_time = min(
+                to_bson_datetime(setup.source.published_at)
+                for setup in setups
+                if setup.source.published_at
+            )
             history = client.get_market_history(
                 symbol,
                 timeframe=market_config.default_history_timeframe,
@@ -147,7 +153,11 @@ def apply_market_filter(
 
 
 def _load_market_filter_config(config: dict[str, Any]) -> MarketFilterConfig:
-    raw = config.get("market_filter") if isinstance(config.get("market_filter"), dict) else {}
+    raw = (
+        config.get("market_filter")
+        if isinstance(config.get("market_filter"), dict)
+        else {}
+    )
     return MarketFilterConfig(
         enabled=bool(raw.get("enabled", True)),
         base_url=str(raw.get("base_url", "https://blockchain.datasolved.org")),
@@ -155,12 +165,16 @@ def _load_market_filter_config(config: dict[str, Any]) -> MarketFilterConfig:
         fail_mode=str(raw.get("fail_mode", "warn_and_keep")),
         default_history_timeframe=str(raw.get("default_history_timeframe", "1h")),
         max_history_points=int(raw.get("max_history_points", 500)),
-        entry_slippage_tolerance_pct=float(raw.get("entry_slippage_tolerance_pct", 0.01)),
+        entry_slippage_tolerance_pct=float(
+            raw.get("entry_slippage_tolerance_pct", 0.01)
+        ),
         stale_entry_distance_pct=float(raw.get("stale_entry_distance_pct", 0.02)),
         use_explicit_expiry=bool(raw.get("use_explicit_expiry", True)),
         expire_if_target_hit=bool(raw.get("expire_if_target_hit", True)),
         expire_if_stop_hit=bool(raw.get("expire_if_stop_hit", True)),
-        allow_conditional_setups_after_entry_miss=bool(raw.get("allow_conditional_setups_after_entry_miss", True)),
+        allow_conditional_setups_after_entry_miss=bool(
+            raw.get("allow_conditional_setups_after_entry_miss", True)
+        ),
         symbol_map=_string_map(raw.get("symbol_map")),
     )
 
@@ -180,7 +194,9 @@ def _resolve_symbol(setup: TradeSetup, config: MarketFilterConfig) -> str:
     return ticker
 
 
-def _extract_current_price(snapshot: dict[str, Any], history: list[dict[str, Any]]) -> float | None:
+def _extract_current_price(
+    snapshot: dict[str, Any], history: list[dict[str, Any]]
+) -> float | None:
     for key in ("current_price", "price", "last_price", "latest_price"):
         value = snapshot.get(key)
         price = _as_float(value)
@@ -208,11 +224,19 @@ def _evaluate_setup(
     config: MarketFilterConfig,
     now: datetime,
 ) -> str | None:
-    published_at = to_bson_datetime(setup.source.published_at) if setup.source.published_at else None
+    published_at = (
+        to_bson_datetime(setup.source.published_at)
+        if setup.source.published_at
+        else None
+    )
     if published_at is None:
         return None
 
-    if config.use_explicit_expiry and setup.expires_at is not None and to_bson_datetime(setup.expires_at) < now:
+    if (
+        config.use_explicit_expiry
+        and setup.expires_at is not None
+        and to_bson_datetime(setup.expires_at) < now
+    ):
         return _mark_setup(
             setup,
             old_status=setup.status,
@@ -225,7 +249,12 @@ def _evaluate_setup(
             metric_key="market_filtered_expired",
         )
 
-    candles = [candle for candle in history if _candle_timestamp(candle) is not None and _candle_timestamp(candle) >= published_at]
+    candles = [
+        candle
+        for candle in history
+        if _candle_timestamp(candle) is not None
+        and _candle_timestamp(candle) >= published_at
+    ]
     if config.expire_if_target_hit or config.expire_if_stop_hit:
         hit_status = _detect_playout(setup, candles)
         if hit_status == SetupStatus.HIT_TP:
@@ -275,8 +304,12 @@ def _evaluate_setup(
     return None
 
 
-def _detect_playout(setup: TradeSetup, candles: list[dict[str, Any]]) -> SetupStatus | None:
-    target_prices = [target.price for target in setup.targets if target.price is not None]
+def _detect_playout(
+    setup: TradeSetup, candles: list[dict[str, Any]]
+) -> SetupStatus | None:
+    target_prices = [
+        target.price for target in setup.targets if target.price is not None
+    ]
     stop_price = setup.stop_loss.price
     if not target_prices and stop_price is None:
         return None
@@ -311,7 +344,9 @@ def _detect_playout(setup: TradeSetup, candles: list[dict[str, Any]]) -> SetupSt
     return None
 
 
-def _is_entry_missed(setup: TradeSetup, current_price: float, config: MarketFilterConfig) -> bool:
+def _is_entry_missed(
+    setup: TradeSetup, current_price: float, config: MarketFilterConfig
+) -> bool:
     entry_reference = _entry_reference(setup)
     if entry_reference is None:
         return False
