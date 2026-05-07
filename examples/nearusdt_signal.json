@@ -1,0 +1,15 @@
+{
+  "signals": [
+    {
+      "symbol": "NEARUSDT",
+      "direction": "long",
+      "timeframe": "4h",
+      "entry": 1.46,
+      "stop": 1.027,
+      "targets": [1.495, 1.606],
+      "source": "Telegram topic 12",
+      "notes": "Breakout signal from the tracked topic",
+      "status": "watchlist"
+    }
+  ]
+}
