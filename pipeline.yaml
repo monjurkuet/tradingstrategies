@@ -98,3 +98,8 @@ output:
   export_json: true
   export_path: "./output/trade_setups.json"
   log_level: "INFO"
+
+binance:
+  enabled: true
+  spot_base_url: "https://testnet.binance.vision"
+  futures_base_url: "https://testnet.binancefuture.com"

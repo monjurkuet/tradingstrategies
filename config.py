@@ -183,6 +183,13 @@ def get_redacted_config(config: dict[str, Any]) -> dict[str, Any]:
             "export_json": _nested_get(config, "output", "export_json"),
             "log_level": _nested_get(config, "output", "log_level"),
         },
+        "binance": {
+            "enabled": _nested_get(config, "binance", "enabled"),
+            "api_key": _secret_status(_nested_get(config, "binance", "api_key")),
+            "secret": _secret_status(_nested_get(config, "binance", "secret")),
+            "spot_base_url": _nested_get(config, "binance", "spot_base_url"),
+            "futures_base_url": _nested_get(config, "binance", "futures_base_url"),
+        },
     }
 
 
@@ -212,6 +219,7 @@ def _apply_env_overrides(config: dict[str, Any], env: dict[str, str]) -> None:
     api = _ensure_section(config, "api")
     llm = _ensure_section(config, "llm")
     storage = _ensure_section(config, "storage")
+    binance = _ensure_section(config, "binance")
 
     youtube_api_key = _first_non_empty(env, "YT_PIPELINE_API_KEY", "YT_PIPELINE_API")
     if youtube_api_key:
@@ -233,6 +241,8 @@ def _apply_env_overrides(config: dict[str, Any], env: dict[str, str]) -> None:
         ("MONGODB_URL", storage, "mongodb_url"),
         ("MONGODB_DATABASE", storage, "database"),
         ("MONGODB_COLLECTION", storage, "collection"),
+        ("BINANCE_DEMO_API_KEY", binance, "api_key"),
+        ("BINANCE_DEMO_SECRET", binance, "secret"),
     ]
 
     for env_name, section, field_name in env_overrides:
@@ -268,6 +278,7 @@ def _normalize_config(config: dict[str, Any]) -> None:
     _normalize_review_config(config)
     _normalize_market_filter_config(config)
     _normalize_focus_config(config)
+    _normalize_binance_config(config)
 
 
 def _normalize_llm_roles(llm: dict[str, Any]) -> None:
@@ -351,6 +362,17 @@ def _normalize_market_filter_config(config: dict[str, Any]) -> None:
     }
     for key, value in defaults.items():
         market_filter.setdefault(key, value)
+
+
+def _normalize_binance_config(config: dict[str, Any]) -> None:
+    binance = _ensure_section(config, "binance")
+    defaults = {
+        "enabled": True,
+        "spot_base_url": "https://testnet.binance.vision",
+        "futures_base_url": "https://testnet.binancefuture.com",
+    }
+    for key, value in defaults.items():
+        binance.setdefault(key, value)
 
 
 def _ensure_section(config: dict[str, Any], section_name: str) -> dict[str, Any]:
