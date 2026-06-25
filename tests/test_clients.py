@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import MagicMock, Mock, patch
+
 import httpx
-from unittest.mock import Mock, patch, MagicMock
 
 from fetch_videos import YouTubeAPIClient
 from llm_utils import LLMClient

@@ -9,16 +9,16 @@ This module contains:
 
 from __future__ import annotations
 
-from datetime import datetime
 import logging
-from typing import Callable, TYPE_CHECKING
+from collections.abc import Callable
 
 from asset_scope import get_allowed_trade_tickers
+from gating import apply_requirement_filters
 from llm_utils import (
     LLMClient,
     LLMResponseError,
-    parse_json_object,
     get_role_max_tokens,
+    parse_json_object,
 )
 from prompts import (
     build_arbiter_prompt,
@@ -47,12 +47,9 @@ from setup_state import (
     transition_on_review_accept,
     transition_on_review_rejection,
     transition_on_review_unavailable,
+    utc_now,
 )
 from validation import apply_structural_validation
-from gating import apply_requirement_filters
-
-if TYPE_CHECKING:
-    pass
 
 logger = logging.getLogger(__name__)
 
@@ -247,14 +244,14 @@ def mark_review_rejected(setup: TradeSetup, reason: str) -> TradeSetup:
     setup.judge_verdict = ReviewVerdict.REJECT
     setup.quality_issues.append(QualityIssue(code="review_rejected", message=reason))
     setup.status_history.append(
-        StatusHistoryEntry(
-            timestamp=datetime.utcnow(),
-            old_status=old_status,
-            new_status=new_status,
-            changed_by="review_service",
-            notes=reason,
+            StatusHistoryEntry(
+                timestamp=utc_now(),
+                old_status=old_status,
+                new_status=new_status,
+                changed_by="review_service",
+                notes=reason,
+            )
         )
-    )
     return setup
 
 
@@ -291,7 +288,7 @@ def mark_review_conditional_accepted(setup: TradeSetup, reason: str) -> TradeSet
     )
     setup.status_history.append(
         StatusHistoryEntry(
-            timestamp=datetime.utcnow(),
+            timestamp=utc_now(),
             old_status=old_status,
             new_status=new_status,
             changed_by="review_service",
@@ -314,14 +311,14 @@ def mark_review_unavailable(
     setup.quality_issues.append(QualityIssue(code="review_unavailable", message=reason))
     setup.review_trace.append(ReviewTraceEntry(stage="review_failure", summary=reason))
     setup.status_history.append(
-        StatusHistoryEntry(
-            timestamp=datetime.utcnow(),
-            old_status=old_status,
-            new_status=new_status,
-            changed_by="review_service",
-            notes=reason,
+            StatusHistoryEntry(
+                timestamp=utc_now(),
+                old_status=old_status,
+                new_status=new_status,
+                changed_by="review_service",
+                notes=reason,
+            )
         )
-    )
     return setup
 
 
@@ -332,7 +329,7 @@ def transition_status_on_accept(setup: TradeSetup) -> None:
     setup.status = new_status
     setup.status_history.append(
         StatusHistoryEntry(
-            timestamp=datetime.utcnow(),
+            timestamp=utc_now(),
             old_status=old_status,
             new_status=new_status,
             changed_by="review_service",
@@ -399,11 +396,11 @@ def drop_after_reconciliation(setup: TradeSetup, reason: str, *, code: str) -> N
     setup.judge_verdict = ReviewVerdict.REJECT
     setup.quality_issues.append(QualityIssue(code=code, message=reason))
     setup.status_history.append(
-        StatusHistoryEntry(
-            timestamp=datetime.utcnow(),
-            old_status=old_status,
-            new_status=new_status,
-            changed_by="review_service",
-            notes=reason,
+            StatusHistoryEntry(
+                timestamp=utc_now(),
+                old_status=old_status,
+                new_status=new_status,
+                changed_by="review_service",
+                notes=reason,
+            )
         )
-    )

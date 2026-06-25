@@ -12,14 +12,14 @@ Environment variables:
 from __future__ import annotations
 
 import logging
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from binance_client import (
-    SPOT_BASE_URL,
     FUTURES_BASE_URL,
+    SPOT_BASE_URL,
     BinanceAPIError,
     DemoBinanceClient,
 )
@@ -63,7 +63,7 @@ class AccountSnapshot(BaseModel):
     can_deposit: bool = False
 
 
-class Market(str, Enum):
+class Market(StrEnum):
     SPOT = "spot"
     FUTURES = "futures"
 

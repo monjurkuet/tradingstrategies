@@ -5,11 +5,13 @@ import sys
 
 sys.path.insert(0, "/root/codebase/vhd/tradeextract/files")
 
+from datetime import datetime
+
+import httpx
+from dotenv import load_dotenv
+
 from config import load_config
 from storage import get_collection
-from dotenv import load_dotenv
-import httpx
-from datetime import datetime
 
 load_dotenv()
 

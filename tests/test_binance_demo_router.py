@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from binance_demo_router import router
 from binance_demo import DemoTrading
+from binance_demo_router import router
 
 
 @pytest.fixture

@@ -6,11 +6,10 @@ Usage in main.py:
 """
 
 from datetime import datetime  # noqa: F401 — required by test patches, not used in router logic
-from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
-from pymongo import MongoClient, DESCENDING
+from pymongo import DESCENDING, MongoClient
 
 from config import load_config
 from setup_state import (
@@ -42,7 +41,7 @@ def clean_doc(doc: dict) -> dict:
 class StatusUpdate(BaseModel):
     status: str
     changed_by: str = "engine"
-    notes: Optional[str] = None
+    notes: str | None = None
 
 
 # ── Endpoints ──────────────────────────────────────────────────────────────────
@@ -50,15 +49,15 @@ class StatusUpdate(BaseModel):
 
 @router.get("/")
 def list_setups(
-    status: Optional[str] = Query(
+    status: str | None = Query(
         None, description="Filter by status (e.g. pending, active)"
     ),
-    ticker: Optional[str] = Query(
+    ticker: str | None = Query(
         None, description="Filter by asset ticker (e.g. BTC)"
     ),
-    direction: Optional[str] = Query(None, description="long | short | watch"),
-    channel: Optional[str] = Query(None, description="Filter by channel_id"),
-    quality_gate_passed: Optional[bool] = Query(
+    direction: str | None = Query(None, description="long | short | watch"),
+    channel: str | None = Query(None, description="Filter by channel_id"),
+    quality_gate_passed: bool | None = Query(
         None, description="Filter by review quality gate result"
     ),
     min_confidence: int = Query(2, ge=1, le=5),
@@ -148,7 +147,7 @@ def get_stats():
 
 @router.get("/export/json")
 def export_json(
-    status: Optional[str] = Query("pending"),
+    status: str | None = Query("pending"),
     min_confidence: int = Query(3),
     quality_gate_passed: bool = Query(True),
 ):

@@ -3,23 +3,24 @@ Phase 2 — Send transcripts to the LLM and extract structured trade setups.
 Handles chunking for long transcripts and merges results across chunks.
 """
 
-import logging
 import json
+import logging
 
 from asset_scope import get_allowed_trade_tickers
 from fetch_videos import VideoWithTranscript
+from gating import apply_requirement_filters
 from llm_utils import (
     LLMClient,
     LLMResponseError,
     build_llm_client,
-    extract_json_text as _extract_json_text,  # noqa: F401 — re-exported for tests
     get_role_max_tokens,
     parse_json_object,
 )
+from llm_utils import (
+    extract_json_text as _extract_json_text,  # noqa: F401 — re-exported for tests
+)
 from prompts import build_extraction_prompt, build_merge_prompt
-from gating import apply_requirement_filters
 from review_pipeline import run_review_pipeline
-from validation import apply_structural_validation
 from schema import (
     ExtractionContext,
     ExtractionMetrics,
@@ -30,6 +31,7 @@ from schema import (
     TradeSetup,
 )
 from setup_parser import build_trade_setup
+from validation import apply_structural_validation
 
 logger = logging.getLogger(__name__)
 FALLBACK_REASON_LLM_CALL_FAILED = "LLM call failed"

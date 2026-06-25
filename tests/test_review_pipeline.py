@@ -154,11 +154,11 @@ class ReviewPipelineTests(unittest.TestCase):
         from analyze_transcript import parse_llm_response
         from tests.test_analysis_flow import (
             make_config,
-            make_source,
-            make_setup,
-            make_response,
             make_judge_response,
             make_llm_bundle,
+            make_response,
+            make_setup,
+            make_source,
         )
 
         config = make_config()
@@ -195,11 +195,11 @@ class ReviewPipelineTests(unittest.TestCase):
         from analyze_transcript import parse_llm_response
         from tests.test_analysis_flow import (
             make_config,
-            make_source,
-            make_setup,
-            make_response,
             make_judge_response,
             make_llm_bundle,
+            make_response,
+            make_setup,
+            make_source,
         )
 
         config = make_config()
@@ -240,11 +240,11 @@ class ReviewPipelineTests(unittest.TestCase):
         from analyze_transcript import parse_llm_response
         from tests.test_analysis_flow import (
             make_config,
-            make_source,
-            make_setup,
-            make_response,
             make_judge_response,
             make_llm_bundle,
+            make_response,
+            make_setup,
+            make_source,
         )
 
         config = make_config()
@@ -283,10 +283,10 @@ class ReviewPipelineTests(unittest.TestCase):
         from analyze_transcript import parse_llm_response
         from tests.test_analysis_flow import (
             make_config,
-            make_source,
-            make_setup,
-            make_response,
             make_llm_bundle,
+            make_response,
+            make_setup,
+            make_source,
         )
 
         config = make_config()
@@ -321,16 +321,16 @@ class ReviewPipelineTests(unittest.TestCase):
     def test_video_reconciler_drop_transitions_status_to_skipped(self) -> None:
         """Test that video reconciler drops transition status to SKIPPED with history entry."""
         from analyze_transcript import parse_llm_response
+        from setup_parser import build_trade_setup
         from tests.test_analysis_flow import (
             make_config,
-            make_source,
-            make_setup,
-            make_response,
             make_judge_response,
             make_llm_bundle,
             make_reconciler_response,
+            make_response,
+            make_setup,
+            make_source,
         )
-        from setup_parser import build_trade_setup
 
         config = make_config()
         config["review"]["enabled"] = True

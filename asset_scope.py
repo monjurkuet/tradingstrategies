@@ -8,7 +8,6 @@ import re
 
 from schema import TradeSetup
 
-
 DEFAULT_TICKER_ALIASES = {
     "BTC": {
         "BTC",

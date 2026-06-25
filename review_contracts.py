@@ -10,12 +10,8 @@ This module contains:
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
 
 from schema import ReviewAssessment, ReviewTraceEntry, ReviewVerdict
-
-if TYPE_CHECKING:
-    pass
 
 logger = logging.getLogger(__name__)
 

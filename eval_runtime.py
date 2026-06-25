@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Mapping
 
 DEFAULT_EVAL_ROOT = Path("output/latest20x2_eval")
 DEFAULT_VIDEOS_PER_CHANNEL = 20

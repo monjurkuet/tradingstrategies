@@ -26,8 +26,9 @@ from typing import Any
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from config import load_config
 from pymongo import MongoClient
+
+from config import load_config
 
 logger = logging.getLogger(__name__)
 

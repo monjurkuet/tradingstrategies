@@ -7,12 +7,11 @@ from __future__ import annotations
 import argparse
 import json
 from collections import defaultdict
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from setup_state import utc_now
 from validation import DEFAULT_ASSET_PRICE_BOUNDS
-
 
 BUCKET_ORDER = (
     "clear_accept",
@@ -126,7 +125,7 @@ def build_gold_review_set(
             candidates.append(_build_candidate_record(setup, bucket))
 
     return {
-        "generated_at": datetime.utcnow().isoformat(),
+        "generated_at": utc_now().isoformat(),
         "sample_size_requested": sample_size,
         "sample_size_actual": len(candidates),
         "bucket_targets": targets,

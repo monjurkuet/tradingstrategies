@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 from config import format_redacted_config, load_config
 
-
 BASE_CONFIG = textwrap.dedent(
     """
     api:

@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from enum import Enum
-
+from datetime import UTC, datetime
+from enum import StrEnum
 
 # ── Canonical Datetime Helpers ────────────────────────────────────────────────
 # Storage layer should always use native datetime objects (BSON).
@@ -13,7 +12,7 @@ from enum import Enum
 
 def utc_now() -> datetime:
     """Return current UTC datetime for MongoDB storage."""
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 def to_bson_datetime(dt: datetime | str) -> datetime:
@@ -26,13 +25,13 @@ def to_bson_datetime(dt: datetime | str) -> datetime:
     if isinstance(dt, datetime):
         # If timezone-aware, convert to UTC and make naive
         if dt.tzinfo is not None:
-            return dt.astimezone(timezone.utc).replace(tzinfo=None)
+            return dt.astimezone(UTC).replace(tzinfo=None)
         return dt
     # Parse ISO string to datetime
     if isinstance(dt, str):
         parsed = datetime.fromisoformat(dt)
         if parsed.tzinfo is not None:
-            return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+            return parsed.astimezone(UTC).replace(tzinfo=None)
         return parsed
     raise TypeError(f"Expected datetime or str, got {type(dt)!r}")
 
@@ -42,7 +41,7 @@ def normalize_history_timestamp(ts: datetime | str) -> datetime:
     return to_bson_datetime(ts)
 
 
-class SetupStatus(str, Enum):
+class SetupStatus(StrEnum):
     PENDING_REVIEW = "pending_review"
     PENDING = "pending"
     MONITORING = "monitoring"

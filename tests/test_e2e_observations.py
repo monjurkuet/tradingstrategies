@@ -52,9 +52,10 @@ class E2EObservationTests(unittest.TestCase):
         This is a documentation test — the fix is in storage.py using upserted_id.
         The e2e-chart run showed storage errors because of this bug.
         """
-        import re
-        from storage import upsert_setup
         import inspect
+        import re
+
+        from storage import upsert_setup
 
         source = inspect.getsource(upsert_setup)
         attribute_access_pattern = re.compile(r"result\.upserted_count\b")
@@ -181,8 +182,9 @@ class StorageUpdateResultTests(unittest.TestCase):
         This was a live bug during the April 13/14 runs where every setup insert
         logged an error: 'UpdateResult' object has no attribute 'upserted_count'.
         """
-        from storage import upsert_setup
         import inspect
+
+        from storage import upsert_setup
 
         source = inspect.getsource(upsert_setup)
         self.assertIn("upserted_id", source)

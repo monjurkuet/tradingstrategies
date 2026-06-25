@@ -11,7 +11,6 @@ Tracks per-run fetch outcomes:
 
 import logging
 import time
-from typing import Optional
 
 import httpx
 
@@ -19,8 +18,8 @@ from config import load_config, normalize_youtube_base_url
 from storage import (
     ensure_video_ledger_indexes,
     get_video_ledger_collection,
-    mark_extraction_in_progress,
     mark_extraction_failed,
+    mark_extraction_in_progress,
     mark_transcript_failed,
     mark_transcript_ready,
     mark_transcript_requested,
@@ -158,7 +157,7 @@ class YouTubeAPIClient:
         data = resp.json()
         return data if isinstance(data, dict) else {"raw": data}
 
-    def get_transcript(self, video_id: str) -> Optional[dict]:
+    def get_transcript(self, video_id: str) -> dict | None:
         """
         Retrieve transcript for a video.
         Returns transcript dict or None if not available.
@@ -181,7 +180,7 @@ class YouTubeAPIClient:
             logger.error(f"Error fetching transcript {video_id}: {e}")
             return None
 
-    def trigger_transcription(self, video_url: str) -> Optional[str]:
+    def trigger_transcription(self, video_url: str) -> str | None:
         """
         Submit a video for transcription. Returns job_id.
         """

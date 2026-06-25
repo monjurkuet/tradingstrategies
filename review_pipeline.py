@@ -9,17 +9,17 @@ This module provides top-level orchestration, delegating:
 from __future__ import annotations
 
 import logging
-from typing import Callable
+from collections.abc import Callable
 
 from asset_scope import setup_has_explicit_asset_context
 from llm_utils import LLMClient
 from review_evidence import extract_evidence_excerpt
-from review_service import review_single_setup
 from review_reconcile import (
-    run_video_reconciler,
-    deterministic_reconcile,
     apply_post_review_cap,
+    deterministic_reconcile,
+    run_video_reconciler,
 )
+from review_service import review_single_setup
 from schema import (
     ExtractionMetrics,
     QualityIssue,
@@ -28,7 +28,6 @@ from schema import (
     SourceInfo,
     TradeSetup,
 )
-
 
 logger = logging.getLogger(__name__)
 

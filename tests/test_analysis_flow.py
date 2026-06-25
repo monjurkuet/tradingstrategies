@@ -6,9 +6,8 @@ import unittest
 
 from analyze_transcript import analyze_transcript, parse_llm_response
 from fetch_videos import VideoWithTranscript
-from schema import ReviewVerdict, SourceInfo, SetupStatus
+from schema import ReviewVerdict, SetupStatus, SourceInfo
 from setup_parser import build_trade_setup
-
 
 BASE_CONFIG = {
     "llm": {

@@ -5,19 +5,18 @@ Upsert strategy ensures safe re-runs. Version history is always preserved.
 import logging
 from datetime import timedelta
 
-from asset_scope import get_allowed_trade_tickers
-from pymongo import MongoClient, ASCENDING, DESCENDING
+from pymongo import ASCENDING, DESCENDING, MongoClient, UpdateOne
 from pymongo.collection import Collection
-from pymongo import UpdateOne
 
+from asset_scope import get_allowed_trade_tickers
 from schema import Direction, ExtractionResult, SetupStatus, TradeSetup
-from storage_queries import build_actionable_query, build_sort_order
 from setup_state import (
     build_status_history_entry,
     is_engine_owned_status,
     to_bson_datetime,
     utc_now,
 )
+from storage_queries import build_actionable_query, build_sort_order
 
 logger = logging.getLogger(__name__)
 

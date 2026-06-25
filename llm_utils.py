@@ -9,12 +9,10 @@ import logging
 import re
 import threading
 import time
-from typing import Optional
 
 import httpx
 
 from config import normalize_llm_base_url
-
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +37,7 @@ class LLMClient:
         self.temperature = temperature
         self.max_retries = max(0, max_retries)
         self.retry_backoff_seconds = max(0.0, retry_backoff_seconds)
-        self._client: Optional[httpx.Client] = None
+        self._client: httpx.Client | None = None
         self._client_lock = threading.Lock()
 
     def _get_client(self) -> httpx.Client:
@@ -55,7 +53,7 @@ class LLMClient:
             headers["Authorization"] = f"Bearer {self.api_key}"
         return headers
 
-    def chat(self, messages: list[dict], max_tokens: int = 4096) -> Optional[str]:
+    def chat(self, messages: list[dict], max_tokens: int = 4096) -> str | None:
         """
         Call the OpenAI-compatible /v1/chat/completions endpoint.
         Returns the assistant's message content or None on failure.
@@ -117,7 +115,7 @@ class LLMResponseError(ValueError):
     """Raised when an LLM response cannot be parsed into the expected schema."""
 
 
-def extract_json_text(raw: str) -> Optional[str]:
+def extract_json_text(raw: str) -> str | None:
     """
     Normalize provider responses that wrap JSON in code fences or extra prose.
     """

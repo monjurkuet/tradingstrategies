@@ -2,9 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-
 from eval_runtime import resolve_eval_root, resolve_videos_per_channel
-
 
 DEFAULT_ROOT = Path("output/latest20x2_eval")
 

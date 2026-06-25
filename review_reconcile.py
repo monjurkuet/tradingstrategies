@@ -13,14 +13,14 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-from llm_utils import LLMResponseError, parse_json_object, get_role_max_tokens
-from prompts import build_video_reconciler_prompt
 from dedup import consolidate_setups
+from llm_utils import LLMResponseError, get_role_max_tokens, parse_json_object
+from prompts import build_video_reconciler_prompt
 from review_contracts import make_trace_entry
 from review_service import (
-    mark_review_unavailable,
-    drop_after_reconciliation,
     build_setup_payload,
+    drop_after_reconciliation,
+    mark_review_unavailable,
 )
 from schema import ExtractionMetrics, SetupStatus, SourceInfo, TradeSetup
 
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 def run_video_reconciler(
     setups: list[TradeSetup],
     source: SourceInfo,
-    llm_clients: dict[str, "LLMClient"],
+    llm_clients: dict[str, LLMClient],
     config: dict,
     metrics: ExtractionMetrics,
 ) -> list[TradeSetup]:

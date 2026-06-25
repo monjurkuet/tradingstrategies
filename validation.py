@@ -6,7 +6,7 @@ broken or obviously implausible setups without depending on live market data.
 
 from __future__ import annotations
 
-from typing import Iterable
+from collections.abc import Iterable
 
 from schema import Direction, EntryType, QualityIssue, SetupStatus, TradeSetup
 
@@ -31,6 +31,22 @@ MAX_ZONE_WIDTH_PCT_BY_TIMEFRAME = {
     "swing": 0.10,
     "position": 0.15,
 }
+
+# Hard-reject issue codes: these indicate fundamentally broken or
+# untradeable setups and should skip the review pipeline entirely.
+HARD_REJECT_CODES = frozenset(
+    [
+        "watch_direction_not_actionable",
+        "entry_zone_scale_error",
+        "entry_zone_out_of_order",
+        "stop_loss_not_below_entry",
+        "stop_loss_not_above_entry",
+        "target_not_above_entry",
+        "target_not_below_entry",
+        "mixed_price_scales",
+        "price_out_of_asset_bounds",
+    ]
+)
 
 
 def apply_structural_validation(setup: TradeSetup, config: dict) -> list[QualityIssue]:
@@ -205,20 +221,6 @@ def apply_structural_validation(setup: TradeSetup, config: dict) -> list[Quality
 
     # Hard-reject issue codes: these indicate fundamentally broken or
     # untradeable setups and should skip the review pipeline entirely.
-    HARD_REJECT_CODES = frozenset(
-        [
-            "watch_direction_not_actionable",
-            "entry_zone_scale_error",
-            "entry_zone_out_of_order",
-            "stop_loss_not_below_entry",
-            "stop_loss_not_above_entry",
-            "target_not_above_entry",
-            "target_not_below_entry",
-            "mixed_price_scales",
-            "price_out_of_asset_bounds",
-        ]
-    )
-
     soft_issues = []
     hard_reject_issues = []
     for issue in issues:

@@ -10,9 +10,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from datetime import datetime, timezone
-from enum import Enum
-from typing import Any, Optional
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -64,17 +64,17 @@ def _market(m: str) -> Market:
 # ── Enums ──────────────────────────────────────────────────────────────────────
 
 
-class MarketType(str, Enum):
+class MarketType(StrEnum):
     spot = "spot"
     futures = "futures"
 
 
-class OrderSide(str, Enum):
+class OrderSide(StrEnum):
     BUY = "BUY"
     SELL = "SELL"
 
 
-class OrderType(str, Enum):
+class OrderType(StrEnum):
     LIMIT = "LIMIT"
     MARKET = "MARKET"
     STOP_MARKET = "STOP_MARKET"
@@ -89,7 +89,7 @@ class PlaceOrderRequest(BaseModel):
     side: OrderSide = Field(..., description="BUY or SELL")
     type: OrderType = Field(OrderType.LIMIT, description="Order type")
     quantity: float = Field(..., gt=0, description="Order quantity")
-    price: Optional[float] = Field(
+    price: float | None = Field(
         None, gt=0, description="Limit price (required for LIMIT orders)"
     )
     market: MarketType = Field(MarketType.spot, description="spot or futures")
@@ -121,7 +121,7 @@ class OrderBookResponse(BaseModel):
     symbol: str
     bids: list[list[Any]]
     asks: list[list[Any]]
-    last_update_id: Optional[int] = None
+    last_update_id: int | None = None
 
 
 class KlineResponse(BaseModel):
@@ -136,7 +136,7 @@ class OpenOrdersResponse(BaseModel):
 
 
 class PositionsResponse(BaseModel):
-    symbol: Optional[str] = None
+    symbol: str | None = None
     positions: list[dict[str, Any]]
 
 
@@ -173,7 +173,7 @@ def server_time():
     now_ms = int(time.time() * 1000)
     return TimeResponse(
         server_time=now_ms,
-        iso=datetime.now(tz=timezone.utc).isoformat(),
+        iso=datetime.now(tz=UTC).isoformat(),
     )
 
 
@@ -259,7 +259,7 @@ def get_open_orders(
 
 @router.get("/positions", response_model=PositionsResponse)
 def get_positions(
-    symbol: Optional[str] = Query(None, description="Trading pair, e.g. BTCUSDT"),
+    symbol: str | None = Query(None, description="Trading pair, e.g. BTCUSDT"),
 ):
     """Futures open positions, optionally filtered by symbol."""
     demo = _get_demo()

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 from schema import (
@@ -24,10 +24,10 @@ from storage import (
     mark_transcript_failed,
     mark_transcript_ready,
     mark_transcript_requested,
-    skip_out_of_scope_pending_setups,
     select_videos_for_sync,
-    upsert_setup,
+    skip_out_of_scope_pending_setups,
     upsert_discovered_video,
+    upsert_setup,
 )
 from tests.fakes import FakeCollection, FakeUpdateResult
 
@@ -959,11 +959,11 @@ class DatetimeHelpersTests(unittest.TestCase):
 
     def test_to_bson_datetime_strips_timezone(self) -> None:
         """to_bson_datetime should convert timezone-aware to naive UTC."""
+
         from setup_state import to_bson_datetime
-        from datetime import timezone
 
         # Create a timezone-aware datetime
-        dt = datetime(2026, 4, 10, 10, 5, 0, tzinfo=timezone.utc)
+        dt = datetime(2026, 4, 10, 10, 5, 0, tzinfo=UTC)
         result = to_bson_datetime(dt)
         self.assertIsNone(result.tzinfo)
         self.assertEqual(result.year, 2026)

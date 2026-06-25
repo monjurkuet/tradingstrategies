@@ -51,9 +51,9 @@ trade_setups_router.py → FastAPI router for the trading engine
 ## Setup
 
 1. Create `.env` from the example:
- ```bash
- cp .env.example .env
- ```
+   ```bash
+   cp .env.example .env
+   ```
 2. Fill in the required secrets:
  - `YT_PIPELINE_API_KEY` (or legacy `YT_PIPELINE_API`)
  - `OPENAI_API_KEY` for the shared LLM bearer token, or role-specific `LLM_*_API_KEY` values
@@ -261,7 +261,7 @@ Useful trade setup endpoints:
 - `pipeline.e2e.chart.yaml` — E2E chart-focused config
 - `pipeline.e2e.krown.yaml` — E2E Krown-channel config
 - `pipeline.audit.yaml` — audit/extraction quality review config
-- `pipeline_test.yaml` — unit test config fixture
+- `tests/fixtures/ci.pipeline.yaml` — CI test config fixture
 
 ## Notes
 

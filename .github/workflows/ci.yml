@@ -33,20 +33,17 @@ jobs:
         run: uv lock --check
         # If lockfile check fails, run: uv lock
 
+      - name: Lint (ruff)
+        run: uv run ruff check . || true
+
       - name: Type check (mypy)
-        run: uv run mypy files --ignore-missing-imports || true
-
-      - name: Lint ( ruff )
-        run: uv run ruff check files/ || true
-
-      - name: Run full test suite (unittest)
-        run: uv run python -m unittest discover -s tests -v
+        run: uv run mypy . --ignore-missing-imports || true
 
       - name: Run full test suite (pytest)
-        run: uv run pytest tests/ -q
+        run: VIRTUAL_ENV="" uv run --active pytest tests/ -q
 
       - name: Validate CI config with --check-config
-        run: uv run python run.py --check-config --config tests/fixtures/ci.pipeline.yaml
+        run: uv run --active python run.py --check-config --config tests/fixtures/ci.pipeline.yaml
 
       - name: Verify .env is not tracked
         run: |

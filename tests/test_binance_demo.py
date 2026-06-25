@@ -7,15 +7,14 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from binance_client import BinanceAPIError, DemoBinanceClient
 from binance_demo import (
+    BalanceInfo,
     DemoTrading,
     Market,
     OrderResponse,
-    BalanceInfo,
     create_demo_client,
 )
-from binance_client import BinanceAPIError, DemoBinanceClient
-
 
 # ── Fixtures ──────────────────────────────────────────────────────────────
 

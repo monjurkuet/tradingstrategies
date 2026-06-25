@@ -9,11 +9,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from binance_client import (
+    SPOT_BASE_URL,
     BinanceAPIError,
     DemoBinanceClient,
-    SPOT_BASE_URL,
 )
-
 
 # ── Fixtures ──────────────────────────────────────────────────────────────
 

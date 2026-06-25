@@ -38,7 +38,7 @@ COMMON TRADING TERMS YOU'LL ENCOUNTER:
 - "Long/buy/bullish/go long" = direction: long
 - "Short/sell/bearish/go short" = direction: short
 - "SL/stop/stop loss/cut" = stop_loss price
-- "TP/target/take profit/PT" = take profit levels  
+- "TP/target/take profit/PT" = take profit levels
 - "Break above/below/breakout" = trigger condition
 - "Support/resistance/level/zone" = price area
 - "Swing/position/scalp/day trade" = timeframe hints

@@ -4,9 +4,8 @@ Shared conversion helpers from raw LLM JSON into TradeSetup models.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
 import re
-from typing import Optional
+from datetime import timedelta
 
 from asset_scope import normalize_ticker_symbol
 from schema import (
@@ -22,6 +21,7 @@ from schema import (
     Timeframe,
     TradeSetup,
 )
+from setup_state import utc_now
 
 
 def build_trade_setup(raw: dict, source: SourceInfo, config: dict) -> TradeSetup:
@@ -135,13 +135,12 @@ def build_trade_setup(raw: dict, source: SourceInfo, config: dict) -> TradeSetup
         confidence=safe_int(raw.get("confidence"), default=3),
         raw_quote=str(raw.get("raw_quote", "")),
         analyst_notes=str(raw.get("analyst_notes", "")),
-        expires_at=datetime.utcnow() + timedelta(days=expiry_days),
+        expires_at=utc_now() + timedelta(days=expiry_days),
     )
-    setup.setup_id = setup._compute_id()
     return setup
 
 
-def safe_float(val) -> Optional[float]:
+def safe_float(val) -> float | None:
     """Convert value to float, supporting shorthand k/m suffixes."""
     if val is None:
         return None

@@ -1,7 +1,7 @@
 [project]
 name = "tradeextract"
 version = "0.1.0"
-description = "YouTube transcript trade setup extraction pipeline"
+description = "YouTube transcript trade setup extraction pipeline + Binance demo trading"
 requires-python = ">=3.11,<3.12"
 dependencies = [
   "fastapi",
@@ -17,11 +17,19 @@ package = false
 
 [dependency-groups]
 dev = [
- "mypy>=1.20.2",
- "pytest>=9.0.3",
- "pytest-asyncio>=1.3.0",
- "ruff>=0.15.12",
+  "mypy>=1.20.2",
+  "pytest>=9.0.3",
+  "pytest-asyncio>=1.3.0",
+  "ruff>=0.15.12",
 ]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W", "UP"]
+ignore = ["E501"]  # let formatter handle line length

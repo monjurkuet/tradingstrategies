@@ -4,16 +4,18 @@ Every extracted setup is validated against these before storage.
 """
 
 from __future__ import annotations
-from datetime import datetime
-from enum import Enum
-from typing import Any, Optional
+
 import hashlib
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+
 from pydantic import BaseModel, Field, field_validator
 
 from setup_state import SetupStatus
 
 
-class AssetType(str, Enum):
+class AssetType(StrEnum):
     CRYPTO = "crypto"
     STOCK = "stock"
     FOREX = "forex"
@@ -21,13 +23,13 @@ class AssetType(str, Enum):
     UNKNOWN = "unknown"
 
 
-class Direction(str, Enum):
+class Direction(StrEnum):
     LONG = "long"
     SHORT = "short"
     WATCH = "watch"  # Analyst is watching, no clear direction yet
 
 
-class Timeframe(str, Enum):
+class Timeframe(StrEnum):
     SCALP = "scalp"  # Minutes
     INTRADAY = "intraday"  # Hours, same day
     SWING = "swing"  # Days to weeks
@@ -35,7 +37,7 @@ class Timeframe(str, Enum):
     UNKNOWN = "unknown"
 
 
-class EntryType(str, Enum):
+class EntryType(StrEnum):
     LIMIT = "limit"  # Buy/sell at exact price
     MARKET = "market"  # Buy/sell immediately at market
     BREAKOUT = "breakout"  # Enter when price breaks a level
@@ -43,7 +45,7 @@ class EntryType(str, Enum):
     UNKNOWN = "unknown"
 
 
-class StopType(str, Enum):
+class StopType(StrEnum):
     HARD = "hard"  # Exact price level
     MENTAL = "mental"  # Analyst will watch manually
     TRAILING = "trailing"  # Moves with price
@@ -53,27 +55,27 @@ class StopType(str, Enum):
 class AssetInfo(BaseModel):
     ticker: str
     asset_type: AssetType = AssetType.UNKNOWN
-    full_name: Optional[str] = None
+    full_name: str | None = None
 
 
 class PriceEntry(BaseModel):
-    price: Optional[float] = None  # Single exact price
-    zone_low: Optional[float] = None  # Entry zone bottom
-    zone_high: Optional[float] = None  # Entry zone top
+    price: float | None = None  # Single exact price
+    zone_low: float | None = None  # Entry zone bottom
+    zone_high: float | None = None  # Entry zone top
     entry_type: EntryType = EntryType.UNKNOWN
-    notes: Optional[str] = None
+    notes: str | None = None
 
 
 class TakeProfit(BaseModel):
     price: float
     label: str = "TP1"  # TP1, TP2, TP3, etc.
-    partial_exit_pct: Optional[float] = None  # e.g. exit 50% at TP1
+    partial_exit_pct: float | None = None  # e.g. exit 50% at TP1
 
 
 class StopLoss(BaseModel):
-    price: Optional[float] = None
+    price: float | None = None
     stop_type: StopType = StopType.UNKNOWN
-    notes: Optional[str] = None
+    notes: str | None = None
 
 
 class SourceInfo(BaseModel):
@@ -81,7 +83,7 @@ class SourceInfo(BaseModel):
     video_title: str
     channel_id: str
     channel_title: str
-    published_at: Optional[datetime] = None
+    published_at: datetime | None = None
     video_url: str
 
 
@@ -90,7 +92,7 @@ class StatusHistoryEntry(BaseModel):
     old_status: SetupStatus
     new_status: SetupStatus
     changed_by: str = "pipeline"  # "pipeline", "engine", "human"
-    notes: Optional[str] = None
+    notes: str | None = None
 
 
 class QualityIssue(BaseModel):
@@ -98,7 +100,7 @@ class QualityIssue(BaseModel):
     message: str
 
 
-class ReviewVerdict(str, Enum):
+class ReviewVerdict(StrEnum):
     ACCEPT = "accept"
     REVISE = "revise"
     REJECT = "reject"
@@ -116,7 +118,7 @@ class ReviewTraceEntry(BaseModel):
     stage: str
     model: str = ""
     verdict: ReviewVerdict = ReviewVerdict.UNAVAILABLE
-    overall_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    overall_score: float | None = Field(default=None, ge=0.0, le=1.0)
     summary: str = ""
     issue_codes: list[str] = Field(default_factory=list)
     details: dict[str, Any] = Field(default_factory=dict)
@@ -188,7 +190,7 @@ class TradeSetup(BaseModel):
     extraction_context: ExtractionContext = Field(default_factory=ExtractionContext)
     quality_gate_passed: bool = False
     judge_verdict: ReviewVerdict = ReviewVerdict.UNAVAILABLE
-    judge_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    judge_score: float | None = Field(default=None, ge=0.0, le=1.0)
     judge_assessments: list[ReviewAssessment] = Field(default_factory=list)
     evidence_excerpt: str = ""
     review_trace: list[ReviewTraceEntry] = Field(default_factory=list)
@@ -200,7 +202,7 @@ class TradeSetup(BaseModel):
     # Timestamps
     extracted_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
-    expires_at: Optional[datetime] = None
+    expires_at: datetime | None = None
 
     def model_post_init(self, __context):
         if not self.setup_id:

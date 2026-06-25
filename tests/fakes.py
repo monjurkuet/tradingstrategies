@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Iterable, Iterator
-
+from typing import Any
 
 _MISSING = object()
 
@@ -25,18 +25,18 @@ class FakeCursor:
     def __init__(self, documents: Iterable[dict[str, Any]]):
         self._documents = [deepcopy(document) for document in documents]
 
-    def sort(self, field: str, direction: int) -> "FakeCursor":
+    def sort(self, field: str, direction: int) -> FakeCursor:
         reverse = direction < 0
         self._documents.sort(
             key=lambda document: _sort_key(_get_value(document, field)), reverse=reverse
         )
         return self
 
-    def skip(self, count: int) -> "FakeCursor":
+    def skip(self, count: int) -> FakeCursor:
         self._documents = self._documents[count:]
         return self
 
-    def limit(self, count: int) -> "FakeCursor":
+    def limit(self, count: int) -> FakeCursor:
         self._documents = self._documents[:count]
         return self
 

@@ -20,7 +20,6 @@ import argparse
 import json
 import logging
 import sys
-from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -36,6 +35,7 @@ from fetch_videos import (
 )
 from market_filter import apply_market_filter
 from schema import SetupStatus
+from setup_state import utc_now
 from storage import (
     expire_old_setups,
     get_stats,
@@ -71,7 +71,7 @@ def export_to_json(results, output_path: str):
     with open(output_path, "w") as f:
         json.dump(
             {
-                "exported_at": datetime.utcnow().isoformat(),
+                "exported_at": utc_now().isoformat(),
                 "total_setups": len(all_setups),
                 "setups": all_setups,
             },
